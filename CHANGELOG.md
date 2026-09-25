@@ -4,6 +4,246 @@ All notable changes to QuantLite are documented here.
 
 ---
 
+## v1.11: The First Five Minutes
+
+### Bundled datasets (`quantlite.datasets`)
+
+- Four real, public-domain Federal Reserve series retrieved through FRED
+  (10-year and 2-year Treasury yields, the effective federal funds rate,
+  the broad dollar index), trimmed to 2000 onward, with the citation
+  FRED asks for. Levels in percent; asking for returns on a yield raises.
+- A seeded synthetic four-asset daily panel (equity, gold, bonds, crypto
+  with jump-driven fat tails), labelled synthetic everywhere it appears,
+  so the Dream API runs end to end offline via `source="datasets"`.
+- Exchange data is deliberately not bundled; venue terms restrict
+  redistribution.
+- The quickstart, index, pipeline page, and README examples now run
+  offline by default, with the live call shown as the alternative.
+
+### `doctor()`
+
+- Which optional extras are installed, what each unlocks, and the one
+  line that installs it. Checks importability without importing, so a
+  broken native install is reported rather than crashing the check.
+
+### The `.ql` accessor (`quantlite.accessor`)
+
+- `returns.ql.var()`, `.cvar()`, `.sharpe()`, `.versus_gaussian()`,
+  `.honesty_check()`, `.garch()`; `frame.ql.hrp()`, `.regimes()`, and
+  per-column `.versus_gaussian()` and `.honesty_check()`. Thin
+  delegation only; registered by importing the module, never by the
+  root package, so the score path stays pandas-free.
+
+### Results that read like a briefing
+
+- Every `Explainable` result renders itself in a notebook: a quiet
+  table of fields, then the explanation. NaN reads as n/a, arrays are
+  summarised by shape, and the HTML is escaped.
+
+### Docs
+
+- "The First Five Minutes" and "Recipes" pages.
+
+---
+
+## v1.10: Honest by Default
+
+The library's argument, on every call, in one line.
+
+### Versus Gaussian (`quantlite.risk.gaussian`)
+
+- `versus_gaussian(returns, alpha, metric)`: the data's tail number
+  beside what a normal model with the same mean and volatility would
+  have said, and the ratio between them. "Your 99% CVaR is -6.8%. A
+  normal model would have told you -3.1%. The normal model understates
+  your tail by 2.2x." Four comparisons: VaR, CVaR, the frequency of
+  k-sigma moves, and the average worst loss across windows.
+- The data's number is never adjusted or clamped. Thin samples fall
+  back to an extreme-value estimate and say so; a sample with no
+  k-sigma move reports the ratio as unresolved, not zero; a sample
+  thinner-tailed than normal reports a ratio below one.
+- `with_ci=True` attaches a block-bootstrap interval, so the number
+  never travels without its error bar.
+- Imports no pandas; it sits on the score path.
+
+### Results that explain themselves
+
+- `Explainable` mixin in `core.types`: `.explain()` returns a
+  plain-English paragraph built from the result's fields and its own
+  caveats. Adopted by `VersusGaussian`, `GARCHFit`, `HedgeCarryResult`,
+  and `HedgeCostResult`.
+- The tearsheet carries a "versus Gaussian" line.
+
+### Visualisation
+
+- `quantlite.viz.gaussian.plot_versus_gaussian`: the return histogram
+  with the normal curve, both tail thresholds direct-labelled, and the
+  gap between them the only colour on the page.
+
+### The honesty check (`quantlite.honesty_check`)
+
+- One call, one verdict. Probabilistic Sharpe ratio, the expected best
+  Sharpe that luck alone would produce from the number of trials, the
+  deflated Sharpe ratio, the minimum track record for significance (and
+  how many more years that is), a block-bootstrap interval on the
+  Sharpe, and the probability of backtest overfitting when the trials
+  are supplied. Sharpe ratios are annualised at the boundary; the
+  statistics underneath stay per period, as the formulas require.
+- Accepts a return series, a `BacktestResult`, or the pipeline's
+  backtest dict. The tearsheet carries the verdict.
+- `forensics.expected_max_sharpe` exposes the luck benchmark that was
+  buried inside `deflated_sharpe_ratio`.
+
+### Fixes
+
+- `deflated_sharpe_ratio` with `n_trials=1` evaluated the normal
+  quantile at zero (minus infinity) and returned a probability of 1.0
+  for any strategy. A single trial now deflates against a benchmark of
+  zero, which is to say it does not deflate, as it should not.
+
+### Trust signals
+
+- `py.typed` shipped; downstream type checkers now see the annotations.
+- Coverage measured on every CI run.
+- mypy is blocking for `volatility`, `core.types`, the funding modules,
+  and the Gaussian modules, and advisory for the rest until the list is
+  the whole package.
+
+---
+
+## v1.9: Funding Analytics
+
+Perpetual futures never expire; funding is what tethers them to spot.
+Anyone hedged across two venues pays or receives funding on both legs,
+and when the venues' rates diverge the hedge bleeds a recurring cost
+that naive hedge P/L arithmetic omits. `quantlite.crypto.funding`
+computes it.
+
+### Perp funding analytics (`quantlite.crypto.funding`)
+
+- `funding_leg_cost`: per-settlement cashflows of one position. The sign
+  convention is stated once and used everywhere: a positive rate means
+  longs pay shorts; a positive cashflow means you pay.
+- `funding_differential`: the per-hour-normalised gap between two
+  venues, because an 8-hour rate and a 1-hour rate are not comparable
+  raw.
+- `hedge_carry`: net funding P/L of an internalised book plus its
+  opposite-side hedge. Both legs' per-settlement cashflows are kept for
+  audit, and the daily dispersion is reported next to the mean, because
+  a mean without dispersion is a half-truth.
+- `cumulative_hedge_cost`: funding plus round-trip taker fees plus
+  slippage, in money and in annualised basis points of notional.
+- `annualise_rate`: the one computation everyone fumbles, standardised.
+  0.01% per 8-hour settlement is 10.95% per year, not the 3.65% that
+  treating it as a daily rate would suggest.
+- Accrual arithmetic is fencepost-exact: a settlement at time t pays for
+  the interval ending at t, so n settlements at an 8-hour cadence cover
+  n x 8 hours. With a constant rate, the annualised all-in cost agrees
+  exactly with `annualise_rate`.
+- Validation raises rather than papering over: NaN (dropping is an
+  explicit opt-in), unsorted or duplicate timestamps, non-finite values,
+  and inputs whose magnitude says percentages were passed where decimals
+  belong. Interval inference tolerates real settlement gaps and venue
+  timestamp jitter, but refuses irregular grids. Linear contracts only;
+  coin-margined inverse perps are refused rather than mispriced.
+
+### Funding data (`quantlite.data.funding`)
+
+- `fetch_funding_history` via CCXT: settled rates with timestamps
+  rounded to the second, because venue APIs stamp settlements with
+  millisecond jitter that silently breaks cross-venue joins.
+- `fetch_current_funding`: the venue's predicted next rate, marked
+  `predicted=True` and kept out of history by construction.
+
+### Visualisation
+
+- `quantlite.viz.funding.plot_funding_carry`: both venues' funding in
+  annualised terms with direct labels, and the hedged pair's cumulative
+  net carry in money beneath. The chart calls `hedge_carry` for its
+  arithmetic, so it cannot disagree with the numbers.
+
+### Fixes
+
+- PDF export treats a weasyprint install with missing native libraries
+  (pango, cairo) as unavailable, so the matplotlib fallback engages as
+  documented instead of crashing.
+
+---
+
+## v1.8: Conditional Volatility
+
+Volatility clusters, and a library about fat tails should model it without
+assuming the tails away. `quantlite.volatility` adds both halves of the job:
+measuring what volatility was, and modelling what it is becoming.
+
+### Realised volatility from OHLC bars (`quantlite.volatility.realised`)
+
+Close-to-close volatility uses one of the four prices in every bar you paid
+for. The range-based estimators use the rest:
+
+- **Parkinson (1980):** high-low range; roughly five times more efficient
+  than close-to-close on the same sample.
+- **Garman-Klass (1980):** adds the open and close.
+- **Rogers-Satchell (1991):** unbiased when the market trends.
+- **Yang-Zhang (2000):** overnight plus intraday components; handles drift
+  and gaps, and is the default.
+
+```python
+from quantlite.volatility import realised_volatility
+
+vol = realised_volatility(ohlc_df)                 # full sample, Yang-Zhang
+rolling = realised_volatility(ohlc_df, window=21)  # rolling Series
+```
+
+The DataFrame front end matches OHLC columns case-insensitively. Validation
+is strict: inconsistent bars, non-positive prices, and NaN raise with
+specifics rather than flowing into a confident number.
+
+### GARCH with Student-t innovations (`quantlite.volatility.garch`)
+
+GARCH(1,1), GJR-GARCH(1,1) with leverage asymmetry, and EGARCH(1,1), all
+with fat-tailed innovations by default; the Gaussian is available, but you
+must ask for it.
+
+```python
+from quantlite.volatility import arch_lm_test, fit_garch
+
+stat, pvalue = arch_lm_test(returns)    # is there clustering at all?
+fit = fit_garch(returns, model="gjr")   # Student-t by default
+fit.forecast(horizon=20)                # annualised vol path
+fit.forecast_var(0.05)                  # one-step conditional VaR
+fit.simulate(n_periods=252, n_paths=1000, seed=7)
+```
+
+- A fitting engine built for convergence: internal scaling, transforms that
+  enforce stationarity by construction, variance targeting by default,
+  multi-start optimisation, and a variance path that runs as a single
+  filter pass rather than a Python loop.
+- A frozen `GARCHFit` result carrying parameters, information criteria,
+  persistence, half-life, annualised conditional and unconditional
+  volatility, standardised residuals, and honest notes: short samples,
+  boundary parameters, and residuals the model cannot explain. Fits that
+  fail to converge say so.
+- Closed-form multi-step forecasts for GARCH and GJR; seeded
+  simulation-based forecasts for EGARCH, which has no closed form.
+- Self-contained diagnostics: Engle's ARCH-LM test and Ljung-Box.
+
+### Chart and housekeeping
+
+- `quantlite.viz.volatility.plot_conditional_volatility`: absolute returns
+  as a grey backdrop, conditional volatility as the story, the long-run
+  level as a dashed reference, and an optional forecast continuation.
+  Direct labels, no legend.
+- The test suite is green everywhere: the six HMM-dependent pipeline tests
+  now skip cleanly when `hmmlearn` is absent, and `hmmlearn` joined the dev
+  extras so CI exercises them.
+- `requires-python` is now 3.10, matching the CI matrix and classifiers;
+  Development Status moved from Alpha to Beta.
+- The Firewall and Continuous Monitoring pages joined the docs navigation.
+- 61 new tests; the suite stands at 876 passing.
+
+---
+
 ## v1.7.1
 
 ### Lazy imports and a leaner core
@@ -94,7 +334,7 @@ assert report.ok and report.firewall_clean
 - **`assert_firewall`:** hard gate raising `FirewallError` for tampered or
   non-independent attestations.
 - Full specification and the marketplace-operator integration in
-  `docs/firewall.md`; commercial rationale in `STRATEGY.md`.
+  `docs/firewall.md`.
 
 ---
 

@@ -20,7 +20,10 @@ def _weasyprint_available() -> bool:
     try:
         importlib.import_module("weasyprint")
         return True
-    except ImportError:
+    except (ImportError, OSError):
+        # OSError: weasyprint is installed but its native libraries
+        # (pango, cairo) are not; treat that as unavailable rather than
+        # crashing, so the matplotlib fallback engages as documented.
         return False
 
 

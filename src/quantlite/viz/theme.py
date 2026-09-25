@@ -11,6 +11,7 @@ from typing import Any
 
 import matplotlib as mpl
 import matplotlib.pyplot as plt
+from cycler import cycler
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
@@ -78,7 +79,7 @@ def apply_few_theme() -> None:
         "lines.linewidth": 1.8,
         "lines.markersize": 5,
         # Colour cycle
-        "axes.prop_cycle": mpl.cycler(color=_FEW_CYCLE),
+        "axes.prop_cycle": cycler(color=_FEW_CYCLE),
         # Legend
         "legend.frameon": False,
         "legend.fontsize": 10,

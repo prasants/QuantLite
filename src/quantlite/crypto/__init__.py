@@ -1,7 +1,8 @@
 """Crypto-native risk analysis tools.
 
 Provides stablecoin depeg analysis, exchange risk assessment,
-and on-chain risk metrics for crypto-native portfolios.
+on-chain risk metrics, and perpetual-futures funding analytics
+for crypto-native portfolios.
 """
 
 from .exchange import (
@@ -10,6 +11,15 @@ from .exchange import (
     proof_of_reserves_check,
     slippage_estimate,
     wallet_risk_assessment,
+)
+from .funding import (
+    HedgeCarryResult,
+    HedgeCostResult,
+    annualise_rate,
+    cumulative_hedge_cost,
+    funding_differential,
+    funding_leg_cost,
+    hedge_carry,
 )
 from .onchain import (
     defi_dependency_graph,
@@ -27,10 +37,17 @@ from .stablecoin import (
 
 __all__ = [
     "HISTORICAL_DEPEGS",
+    "HedgeCarryResult",
+    "HedgeCostResult",
+    "annualise_rate",
     "concentration_score",
+    "cumulative_hedge_cost",
     "defi_dependency_graph",
     "depeg_probability",
     "depeg_recovery_time",
+    "funding_differential",
+    "funding_leg_cost",
+    "hedge_carry",
     "liquidity_risk",
     "peg_deviation_tracker",
     "proof_of_reserves_check",

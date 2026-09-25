@@ -199,11 +199,11 @@ def joint_tail_probability(
         Dictionary with:
 
         - ``"joint_probability"``: probability all assets breach
-          simultaneously
+            simultaneously
         - ``"marginal_probabilities"``: list of individual breach
-          probabilities
+            probabilities
         - ``"conditional_probabilities"``: probability of joint breach
-          given each asset breaches
+            given each asset breaches
         - ``"n_joint_breaches"``: count of joint breach scenarios
         - ``"n_scenarios"``: total scenarios
     """

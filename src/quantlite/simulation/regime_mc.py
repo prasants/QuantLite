@@ -54,7 +54,7 @@ def regime_switching_simulation(
 
         - ``"returns"``: array of shape ``(n_scenarios, n_steps)``
         - ``"regimes"``: array of shape ``(n_scenarios, n_steps)``
-          with regime index at each step
+            with regime index at each step
         - ``"cumulative_returns"``: array of shape ``(n_scenarios, n_steps)``
         - ``"regime_params"``: the input regime parameters
     """
@@ -209,12 +209,12 @@ def reverse_stress_test(
 
         - ``"target_loss"``: echo of input
         - ``"closest_scenarios"``: array of shape ``(n_closest, horizon)``
-          with the scenarios nearest to the target
+            with the scenarios nearest to the target
         - ``"closest_cumulative"``: cumulative returns of closest scenarios
         - ``"mean_path"``: average of the closest scenario paths
         - ``"n_scenarios_searched"``: total simulated
         - ``"worst_day_mean"``: average worst single-day return in
-          matching scenarios
+            matching scenarios
     """
     arr = _to_array(returns)
     rng = np.random.default_rng(seed)
@@ -269,7 +269,7 @@ def simulation_summary(
         - ``"cvar"``: dict of CVaR at 90%, 95%, 99%
         - ``"max_drawdown"``: dict with mean, median, worst, best
         - ``"probability_of_ruin"``: dict of probability of losing
-          more than 10%, 20%, 50%
+            more than 10%, 20%, 50%
         - ``"mean_return"``: mean of terminal returns
         - ``"median_return"``: median of terminal returns
         - ``"std_return"``: standard deviation

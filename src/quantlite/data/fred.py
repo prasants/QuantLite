@@ -59,7 +59,8 @@ class FREDSource(DataSource):
             msg = f"No data returned for FRED series {symbol!r}"
             raise ValueError(msg)
 
-        df = series.to_frame(name="close")
+        # fredapi is untyped; pin the frame type here so the return is not Any.
+        df: pd.DataFrame = series.to_frame(name="close")
         df.index = pd.to_datetime(df.index, utc=True)
         df = df.sort_index().dropna(how="all")
 

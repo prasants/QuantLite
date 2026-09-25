@@ -82,7 +82,7 @@ def multiple_testing_correction(
             cummin = min(cummin, val)
             adjusted[idx] = cummin
 
-    return np.clip(adjusted, 0.0, 1.0)
+    return np.asarray(np.clip(adjusted, 0.0, 1.0))
 
 
 def probability_of_backtest_overfitting(
@@ -381,7 +381,7 @@ class TrialTracker:
             result = probability_of_backtest_overfitting(
                 trial_mat, n_splits=effective_splits,
             )
-            return result["pbo"]
+            return float(result["pbo"])
 
         # Heuristic fallback: more trials means higher overfitting risk.
         n = len(self.trials)

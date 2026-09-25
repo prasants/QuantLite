@@ -15,6 +15,7 @@ import numpy as np
 from scipy import stats as sp_stats
 
 __all__ = [
+    "expected_max_sharpe",
     "deflated_sharpe_ratio",
     "probabilistic_sharpe_ratio",
     "haircut_sharpe_ratio",
@@ -90,6 +91,51 @@ def probabilistic_sharpe_ratio(
     return float(sp_stats.norm.cdf(z))
 
 
+def expected_max_sharpe(
+    n_trials: int,
+    n_obs: int,
+    skewness: float = 0.0,
+    kurtosis: float = 3.0,
+) -> float:
+    """Expected best Sharpe among ``n_trials`` strategies with no true edge.
+
+    The luck benchmark behind the deflated Sharpe ratio: how high the
+    best of ``n_trials`` zero-Sharpe strategies would be expected to
+    reach by chance alone, in per-period units. One trial has nothing
+    to be the best of, so the expectation is zero; the closed-form
+    approximation (Euler-Mascheroni) is only used for two or more.
+
+    Parameters
+    ----------
+    n_trials : int
+        Number of independent strategy trials.
+    n_obs : int
+        Number of return observations per trial.
+    skewness : float
+        Skewness of returns (default 0).
+    kurtosis : float
+        Kurtosis of returns (not excess; normal = 3).
+
+    Returns
+    -------
+    float
+        Expected maximum per-period Sharpe under the null.
+    """
+    if n_trials <= 0:
+        raise ValueError("n_trials must be positive.")
+    if n_obs <= 1:
+        raise ValueError("n_obs must be greater than 1.")
+    if n_trials == 1:
+        return 0.0
+    euler_mascheroni = 0.5772156649015329
+    e_max_z = (
+        (1.0 - euler_mascheroni) * sp_stats.norm.ppf(1.0 - 1.0 / n_trials)
+        + euler_mascheroni * sp_stats.norm.ppf(1.0 - 1.0 / (n_trials * math.e))
+    )
+    se0 = _sharpe_ratio_std(n_obs, skewness, kurtosis, sharpe=0.0)
+    return float(e_max_z * se0)
+
+
 def deflated_sharpe_ratio(
     observed_sharpe: float,
     n_trials: int,
@@ -129,17 +175,7 @@ def deflated_sharpe_ratio(
     if n_obs <= 1:
         raise ValueError("n_obs must be greater than 1.")
 
-    # Expected maximum Sharpe under the null (all zero-Sharpe strategies).
-    # E[max(Z_1,...,Z_k)] approximation using Euler-Mascheroni constant.
-    euler_mascheroni = 0.5772156649015329
-    e_max_z = (
-        (1.0 - euler_mascheroni) * sp_stats.norm.ppf(1.0 - 1.0 / n_trials)
-        + euler_mascheroni * sp_stats.norm.ppf(1.0 - 1.0 / (n_trials * math.e))
-    )
-    # The expected max Sharpe is the expected max z-score scaled by the
-    # Sharpe ratio standard error (assuming zero true Sharpe).
-    se0 = _sharpe_ratio_std(n_obs, skewness, kurtosis, sharpe=0.0)
-    benchmark_sharpe = e_max_z * se0
+    benchmark_sharpe = expected_max_sharpe(n_trials, n_obs, skewness, kurtosis)
 
     return probabilistic_sharpe_ratio(
         observed_sharpe, benchmark_sharpe, n_obs, skewness, kurtosis,
@@ -256,7 +292,7 @@ def min_track_record_length(
     )
 
     n_min = numerator * (z_c / diff) ** 2
-    return max(n_min, 1.0)
+    return float(max(n_min, 1.0))
 
 
 def signal_decay(

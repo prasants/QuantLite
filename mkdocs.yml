@@ -60,11 +60,15 @@ nav:
   - Getting Started:
     - Installation & First Steps: getting-started.md
     - Quickstart (10 minutes): quickstart.md
+    - The First Five Minutes: datasets.md
+    - Recipes: recipes.md
     - The Dream API: pipeline.md
   - Core:
     - Risk Metrics: risk.md
+    - Versus Gaussian: versus_gaussian.md
     - Fat-Tailed Distributions: data.md
     - Extreme Value Theory: simulation_evt.md
+    - Volatility: volatility.md
     - Copulas: copulas.md
     - Regime Detection: regimes.md
   - Portfolio:
@@ -85,7 +89,10 @@ nav:
     - Strategy Forensics: forensics.md
     - Overfitting Detection: overfitting.md
     - Resampled Backtesting: resampling.md
+    - The Honesty Check: honesty_check.md
     - The QuantLite Score: score.md
+    - The Firewall: firewall.md
+    - Continuous Monitoring: monitoring.md
   - Systemic Risk:
     - Contagion Metrics: contagion.md
     - Network Risk: network.md
@@ -94,6 +101,7 @@ nav:
     - Stablecoin Risk: stablecoin_risk.md
     - Exchange Risk: exchange_risk.md
     - On-Chain Analytics: onchain_risk.md
+    - Funding Analytics: funding.md
   - Factors:
     - Classical Factors: factors_classical.md
     - Custom Factors: factors_custom.md

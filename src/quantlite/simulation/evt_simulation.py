@@ -263,9 +263,9 @@ def scenario_fan(
         - ``"horizons"``: the input horizons
         - ``"percentiles"``: list of percentile levels [5, 25, 50, 75, 95]
         - ``"fans"``: dict mapping each horizon to a dict of
-          ``{percentile: cumulative_return_value}``
+            ``{percentile: cumulative_return_value}``
         - ``"scenarios"``: dict mapping each horizon to the full
-          array of cumulative returns
+            array of cumulative returns
     """
     arr = _to_array(returns)
     horizons_list = list(horizons)

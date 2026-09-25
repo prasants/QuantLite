@@ -37,7 +37,8 @@ QuantLite's pipeline API gets you from raw data to a full analysis in five lines
 import quantlite as ql
 
 # Fetch 5 years of daily data for a diversified portfolio
-data = ql.fetch(["AAPL", "MSFT", "GLD", "TLT"], period="5y")
+data = ql.fetch(["equity", "gold", "bonds", "crypto"], source="datasets", period="5y")
+# Live data instead (needs quantlite[yahoo]): ql.fetch(["AAPL", "BTC-USD", "GLD", "TLT"], period="5y")
 
 # Detect market regimes (calm, volatile, crisis)
 regimes = ql.detect_regimes(data)

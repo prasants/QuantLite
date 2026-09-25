@@ -50,7 +50,7 @@ def regime_tearsheet(
         - ``"equity_curve"``: pandas Series of portfolio values.
         - ``"drawdowns"``: pandas Series of drawdown percentages.
         - ``"regime_metrics"``: per-regime risk summary from
-          :func:`regime_risk_summary`.
+            :func:`regime_risk_summary`.
         - ``"time_in_regime"``: dict of regime to fraction of time.
         - ``"overall_metrics"``: dict of aggregate performance metrics.
         - ``"benchmark_metrics"``: benchmark stats if provided.

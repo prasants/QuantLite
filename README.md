@@ -13,7 +13,8 @@ QuantLite starts from the other end. Every distribution is fat-tailed by default
 ```python
 import quantlite as ql
 
-data = ql.fetch(["AAPL", "BTC-USD", "GLD", "TLT"], period="5y")
+data = ql.fetch(["equity", "gold", "bonds", "crypto"], source="datasets", period="5y")
+# Live data instead (needs quantlite[yahoo]): ql.fetch(["AAPL", "BTC-USD", "GLD", "TLT"], period="5y")
 regimes = ql.detect_regimes(data, n_regimes=3)
 weights = ql.construct_portfolio(data, regime_aware=True, regimes=regimes)
 result = ql.backtest(data, weights)
@@ -131,7 +132,8 @@ Optional: `hmmlearn` for HMM regime detection.
 import quantlite as ql
 
 # Fetch → detect regimes → build portfolio → backtest → report
-data = ql.fetch(["AAPL", "BTC-USD", "GLD", "TLT"], period="5y")
+data = ql.fetch(["equity", "gold", "bonds", "crypto"], source="datasets", period="5y")
+# Live data instead (needs quantlite[yahoo]): ql.fetch(["AAPL", "BTC-USD", "GLD", "TLT"], period="5y")
 regimes = ql.detect_regimes(data, n_regimes=3)
 weights = ql.construct_portfolio(data, regime_aware=True, regimes=regimes)
 result = ql.backtest(data, weights)
@@ -190,7 +192,9 @@ print(f"95% CI: [{result['ci_lower']:.2f}, {result['ci_upper']:.2f}]")
 | Module | Description |
 |--------|-------------|
 | `quantlite.risk.metrics` | VaR (historical, parametric, Cornish-Fisher), CVaR, Sortino, Calmar, Omega, tail ratio, drawdowns |
+| `quantlite.risk.gaussian` | `versus_gaussian`: your tail number beside what a normal model would have said, with the ratio and a plain-English `explain()` |
 | `quantlite.risk.evt` | GPD, GEV, Hill estimator, Peaks Over Threshold, return levels |
+| `quantlite.volatility` | Realised volatility (Parkinson, Garman-Klass, Rogers-Satchell, Yang-Zhang), GARCH, GJR-GARCH, and EGARCH with Student-t innovations by default |
 | `quantlite.distributions.fat_tails` | Student-t, Lévy stable, regime-switching GBM, Kou jump-diffusion |
 | `quantlite.metrics` | Annualised return, volatility, Sharpe, max drawdown |
 
@@ -216,7 +220,10 @@ print(f"95% CI: [{result['ci_lower']:.2f}, {result['ci_upper']:.2f}]")
 
 | Module | Description |
 |--------|-------------|
-| `quantlite.data` | Unified connectors: Yahoo Finance, CCXT, FRED, local files, plugin registry |
+| `quantlite.data` | Unified connectors: Yahoo Finance, CCXT, FRED, funding history, local files, plugin registry |
+| `quantlite.datasets` | Bundled data so every example runs offline: four public-domain Federal Reserve series and a seeded synthetic four-asset panel; also a `source="datasets"` connector |
+| `quantlite.doctor` | Which optional extras are installed and what each unlocks |
+| `quantlite.accessor` | The `.ql` accessor: `returns.ql.cvar()`, `.versus_gaussian()`, `.honesty_check()`, `.garch()`, `frame.ql.hrp()` |
 | `quantlite.data_generation` | GBM, correlated GBM, Ornstein-Uhlenbeck, Merton jump-diffusion |
 
 ### Taleb Stack
@@ -232,6 +239,7 @@ print(f"95% CI: [{result['ci_lower']:.2f}, {result['ci_upper']:.2f}]")
 | Module | Description |
 |--------|-------------|
 | `quantlite.forensics` | Deflated Sharpe Ratio, Probabilistic Sharpe, haircut adjustments, minimum track record |
+| `quantlite.honesty_check` | One call, one verdict: PSR, deflated Sharpe with the luck benchmark, minimum track record, bootstrap interval, and PBO when the trials are supplied |
 | `quantlite.overfit` | CSCV/PBO, TrialTracker, multiple testing correction, walk-forward validation |
 | `quantlite.resample` | Block and stationary bootstrap, confidence intervals for Sharpe and drawdown |
 
@@ -250,6 +258,7 @@ print(f"95% CI: [{result['ci_lower']:.2f}, {result['ci_upper']:.2f}]")
 | `quantlite.crypto.stablecoin` | Depeg probability, peg deviation tracking, reserve risk scoring |
 | `quantlite.crypto.exchange` | Exchange concentration (HHI), wallet risk, proof of reserves, slippage |
 | `quantlite.crypto.onchain` | Wallet exposure, TVL tracking, DeFi dependency graphs, smart contract risk |
+| `quantlite.crypto.funding` | Perp funding legs, venue differentials, hedge carry, all-in hedge cost |
 
 ### Simulation
 

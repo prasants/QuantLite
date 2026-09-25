@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     import pandas as pd
 
 __all__ = [
+    "Explainable",
     "BacktestResult",
     "GreeksResult",
     "ReturnMoments",
@@ -22,6 +23,88 @@ __all__ = [
     "HillEstimate",
     "TailRiskSummary",
 ]
+
+
+class Explainable:
+    """Mixin for results that can explain themselves in plain English.
+
+    A number without its meaning is a trap for the next reader. Results
+    that mix this in implement :meth:`summary`, the sentences a careful
+    reader needs to understand what the number says and what it does
+    not. :meth:`explain` appends the result's ``notes`` (the caveats the
+    computation itself raised, such as a short sample or a boundary
+    parameter) so the number and its caveats always travel together.
+    Nothing is recomputed; the result describes what it already knows.
+    """
+
+    def summary(self) -> str:
+        """The core sentences. Subclasses implement this."""
+        raise NotImplementedError(f"{type(self).__name__} does not implement summary()")
+
+    def explain(self) -> str:
+        """The summary followed by the computation's own caveats."""
+        parts = [self.summary()]
+        notes = tuple(getattr(self, "notes", ()) or ())
+        if notes:
+            parts.append("Caveats: " + " ".join(notes))
+        return "\n".join(parts)
+
+    def _repr_html_(self) -> str:
+        """A notebook rendering: the fields as a quiet table, then the explanation.
+
+        Stephen Few on a results object: no borders to speak of, muted
+        labels, numbers right-aligned, the prose underneath. Long
+        arrays and series are summarised by shape rather than dumped.
+        """
+        import dataclasses
+        import html
+
+        rows: list[tuple[str, str]] = []
+        if dataclasses.is_dataclass(self):
+            for f in dataclasses.fields(self):
+                if f.name == "notes":
+                    continue
+                value = getattr(self, f.name)
+                rows.append((f.name, _format_cell(value)))
+        cells = "".join(
+            f'<tr><td style="color:#767676;padding:2px 14px 2px 0;white-space:nowrap">{html.escape(k)}</td>'
+            f'<td style="text-align:right;padding:2px 0;font-variant-numeric:tabular-nums">{html.escape(v)}</td></tr>'
+            for k, v in rows
+        )
+        text = html.escape(self.explain()).replace("\n", "<br>")
+        return (
+            '<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:13px;'
+            'color:#4e4e4e;max-width:52em">'
+            f'<div style="font-weight:600;margin-bottom:6px">{html.escape(type(self).__name__)}</div>'
+            f'<table style="border-collapse:collapse;border-top:1px solid #e8e8e8;'
+            f'border-bottom:1px solid #e8e8e8">{cells}</table>'
+            f'<p style="margin:10px 0 0 0;line-height:1.45">{text}</p></div>'
+        )
+
+
+def _format_cell(value: object) -> str:
+    """Compact, honest rendering of one field for the HTML table."""
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, float):
+        if value != value:  # NaN
+            return "n/a"
+        if value in (float("inf"), float("-inf")):
+            return "infinite" if value > 0 else "-infinite"
+        return f"{value:,.4f}" if abs(value) < 1e6 else f"{value:,.0f}"
+    if isinstance(value, int):
+        return f"{value:,}"
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        return ", ".join(f"{k}={_format_cell(v)}" for k, v in value.items())
+    shape = getattr(value, "shape", None)
+    if shape is not None:
+        return f"{type(value).__name__} of shape {tuple(shape)}"
+    length = getattr(value, "__len__", None)
+    if length is not None:
+        return f"{type(value).__name__} of length {len(value)}"  # type: ignore[arg-type]
+    return str(value)
 
 
 @dataclass(frozen=True)

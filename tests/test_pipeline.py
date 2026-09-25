@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import tempfile
 
@@ -14,6 +15,12 @@ from quantlite.pipeline import (
     construct_portfolio,
     detect_regimes,
     tearsheet,
+)
+
+# HMM regime detection needs the optional hmmlearn dependency.
+requires_hmmlearn = pytest.mark.skipif(
+    importlib.util.find_spec("hmmlearn") is None,
+    reason="hmmlearn is not installed",
 )
 
 # ---------------------------------------------------------------------------
@@ -38,11 +45,13 @@ def returns_df():
 # ---------------------------------------------------------------------------
 
 class TestDetectRegimes:
+    @requires_hmmlearn
     def test_basic(self, returns_df):
         regimes = detect_regimes(returns_df, n_regimes=2, rng_seed=42)
         assert len(regimes) == len(returns_df)
         assert set(regimes).issubset({0, 1})
 
+    @requires_hmmlearn
     def test_three_regimes(self, returns_df):
         regimes = detect_regimes(returns_df, n_regimes=3, rng_seed=42)
         assert len(regimes) == len(returns_df)
@@ -52,6 +61,7 @@ class TestDetectRegimes:
         with pytest.raises(ValueError, match="Unsupported method"):
             detect_regimes(returns_df, method="magic")
 
+    @requires_hmmlearn
     def test_single_column(self, returns_df):
         single = returns_df[["AAPL"]]
         regimes = detect_regimes(single, n_regimes=2, rng_seed=42)
@@ -76,6 +86,7 @@ class TestConstructPortfolio:
         w = construct_portfolio(returns_df, method="hrp", regime_aware=False)
         assert pytest.approx(sum(w.values()), abs=1e-10) == 1.0
 
+    @requires_hmmlearn
     def test_regime_aware(self, returns_df):
         regimes = detect_regimes(returns_df, n_regimes=2, rng_seed=42)
         w = construct_portfolio(returns_df, regime_aware=True, regimes=regimes)
@@ -123,6 +134,7 @@ class TestTearsheet:
         ts = tearsheet(result)
         assert "overall_metrics" in ts
 
+    @requires_hmmlearn
     def test_with_regimes(self, returns_df):
         regimes = detect_regimes(returns_df, n_regimes=2, rng_seed=42)
         w = {"AAPL": 0.5, "GLD": 0.3, "TLT": 0.2}
@@ -152,6 +164,7 @@ class TestTearsheet:
 # ---------------------------------------------------------------------------
 
 class TestFullPipeline:
+    @requires_hmmlearn
     def test_end_to_end(self, returns_df):
         """Test the full dream API pipeline with synthetic data."""
         regimes = detect_regimes(returns_df, n_regimes=2, rng_seed=42)

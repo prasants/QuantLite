@@ -11,7 +11,8 @@ Five lines from raw data to a full tearsheet:
 ```python
 import quantlite as ql
 
-data = ql.fetch(["AAPL", "MSFT", "GLD", "TLT"], period="5y")
+data = ql.fetch(["equity", "gold", "bonds", "crypto"], source="datasets", period="5y")
+# Live data instead (needs quantlite[yahoo]): ql.fetch(["AAPL", "BTC-USD", "GLD", "TLT"], period="5y")
 regimes = ql.detect_regimes(data)
 portfolio = ql.construct_portfolio(data, regimes)
 result = ql.backtest(portfolio)

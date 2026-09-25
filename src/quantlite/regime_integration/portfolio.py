@@ -196,7 +196,7 @@ def regime_filtered_backtest(
         Dictionary with keys:
         - ``"equity_curve"``: pandas Series of portfolio values.
         - ``"regime_attribution"``: dict mapping regimes to cumulative
-          return contributed.
+            return contributed.
         - ``"total_return"``: total percentage return.
         - ``"weights_history"``: list of (index, regime, weights) tuples.
     """

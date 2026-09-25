@@ -27,6 +27,7 @@ from . import local as _local  # noqa: F401
 from . import yahoo as _yahoo  # noqa: F401
 from .base import DataMetadata, DataSource, attach_metadata, standardise_dataframe
 from .cache import cache_get, cache_put, clear_cache
+from .funding import fetch_current_funding, fetch_funding_history
 from .registry import get_source, list_sources, register_source
 
 
@@ -148,6 +149,8 @@ __all__ = [
     "cache_put",
     "clear_cache",
     "fetch",
+    "fetch_current_funding",
+    "fetch_funding_history",
     "get_source",
     "list_sources",
     "register_source",

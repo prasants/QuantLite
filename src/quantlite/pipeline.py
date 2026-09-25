@@ -317,6 +317,27 @@ def tearsheet(
             },
         }
 
+    # The library's argument, on every tearsheet: what the data says
+    # about the tail next to what a normal model would have said.
+    try:
+        from .risk.gaussian import versus_gaussian
+
+        ts["versus_gaussian"] = versus_gaussian(
+            np.asarray(returns, dtype=float), alpha=0.01, metric="cvar"
+        ).explain()
+    except ValueError as exc:
+        ts["versus_gaussian"] = f"Not computed: {exc}"
+
+    # And the one-call verdict on the track record. The bootstrap is
+    # skipped here to keep the tearsheet fast; call honesty_check
+    # directly for the interval.
+    try:
+        from .honesty import honesty_check
+
+        ts["honesty"] = honesty_check(np.asarray(returns, dtype=float), with_ci=False).explain()
+    except ValueError as exc:
+        ts["honesty"] = f"Not computed: {exc}"
+
     if save is not None:
         _save_tearsheet(ts, save)
 
@@ -333,6 +354,18 @@ def _save_tearsheet(ts: dict[str, Any], path: str) -> None:
             lines.append(f"{key}: {val:.4f}")
         else:
             lines.append(f"{key}: {val}")
+
+    if "versus_gaussian" in ts:
+        lines.append("")
+        lines.append("Versus Gaussian")
+        lines.append("-" * 40)
+        lines.append(ts["versus_gaussian"])
+
+    if "honesty" in ts:
+        lines.append("")
+        lines.append("Honesty Check")
+        lines.append("-" * 40)
+        lines.append(ts["honesty"])
 
     if "comparison_table" in ts:
         lines.append("")

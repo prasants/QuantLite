@@ -8,7 +8,8 @@ The `pipeline` module provides QuantLite's highest-level API: five functions tha
 import quantlite as ql
 
 # Fetch returns for a multi-asset portfolio
-data = ql.fetch(["AAPL", "BTC-USD", "GLD", "TLT"], period="5y")
+data = ql.fetch(["equity", "gold", "bonds", "crypto"], source="datasets", period="5y")
+# Live data instead (needs quantlite[yahoo]): ql.fetch(["AAPL", "BTC-USD", "GLD", "TLT"], period="5y")
 
 # Detect market regimes
 regimes = ql.detect_regimes(data, n_regimes=3)

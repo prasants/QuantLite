@@ -16,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from quantlite.simulation.regime_mc import (
     regime_switching_simulation,
     reverse_stress_test,
-    simulation_summary,
     stress_test_scenario,
 )
 from quantlite.viz.theme import FEW_PALETTE, apply_few_theme

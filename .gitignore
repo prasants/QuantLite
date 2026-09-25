@@ -29,9 +29,9 @@ pip-delete-this-directory.txt
 *.swp
 .idea/
 site/
+.coverage
 
 # Tooling caches and local agent config
 .pytest_cache/
 .ruff_cache/
 .claude/
-.coverage

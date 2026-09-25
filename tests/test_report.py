@@ -207,15 +207,35 @@ class TestIndividualSections:
         html = regime_section(pv, regime_labels=None)
         assert "No regime labels" in html
 
-    def test_factor_section_placeholder(self) -> None:
-        """Factor section should show v0.8 placeholder."""
+    def test_factor_section_says_what_it_needs(self) -> None:
         html = factor_section()
-        assert "v0.8" in html
+        assert "needs factor returns" in html and "v0." not in html
 
-    def test_stress_section_placeholder(self) -> None:
-        """Stress section should show v0.6 placeholder."""
+    def test_stress_section_without_values(self) -> None:
         html = stress_section()
-        assert "v0.6" in html
+        assert "Historical Crises" in html and "v0." not in html
+
+    def test_stress_section_replays_covered_crises(self) -> None:
+        rng = np.random.default_rng(1)
+        dates = pd.bdate_range("2019-01-02", "2021-12-31")
+        pv = pd.Series(100 * np.cumprod(1 + rng.normal(0.0003, 0.01, len(dates))), index=dates)
+        html = stress_section(portfolio_value=pv)
+        assert "COVID crash" in html and "Volatility shock" not in html
+        assert "<table" in html and "data:image/png;base64" in html
+
+    def test_stress_section_outside_every_crisis(self) -> None:
+        html = stress_section(portfolio_value=_make_portfolio())  # 2023 to 2024
+        assert "None of the catalogued crises" in html or "Yen carry unwind" in html
+
+    def test_stress_section_without_dates(self) -> None:
+        html = stress_section(portfolio_value=pd.Series([1.0, 1.1, 1.2]))
+        assert "no dates" in html
+
+    def test_default_tearsheet_has_no_version_placeholders(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            html = tearsheet(_make_result(), save=os.path.join(tmpdir, "t.html"))
+        assert "available in v0" not in html
+        assert "Historical Crises" in html and "Factor Exposure" not in html
 
 
 class TestEdgeCases:

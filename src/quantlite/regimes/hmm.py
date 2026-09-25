@@ -10,6 +10,7 @@ Requires ``hmmlearn`` as an optional dependency.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -61,7 +62,7 @@ class RegimeModel:
     aic: float
     bic: float
     n_regimes: int = field(default=2)
-    hmm: object = field(default=None, repr=False)
+    hmm: Any = field(default=None, repr=False)
 
     def __repr__(self) -> str:
         return (
@@ -86,7 +87,7 @@ def _compute_stationary(trans_mat: np.ndarray) -> np.ndarray:
     idx = np.argmin(np.abs(evals - 1.0))
     pi = np.real(evecs[:, idx])
     pi = pi / pi.sum()
-    return np.abs(pi)
+    return np.asarray(np.abs(pi))
 
 
 def fit_regime_model(
@@ -169,7 +170,7 @@ def predict_regimes(
     """
     _check_hmmlearn()
     arr = np.asarray(returns, dtype=float).reshape(-1, 1)
-    return model.hmm.predict(arr)
+    return np.asarray(model.hmm.predict(arr))
 
 
 def regime_probabilities(
@@ -188,7 +189,7 @@ def regime_probabilities(
     """
     _check_hmmlearn()
     arr = np.asarray(returns, dtype=float).reshape(-1, 1)
-    return model.hmm.predict_proba(arr)
+    return np.asarray(model.hmm.predict_proba(arr))
 
 
 def select_n_regimes(

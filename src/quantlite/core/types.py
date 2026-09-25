@@ -7,13 +7,14 @@ immutability, dot-access, and clear ``repr`` output.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import pandas as pd
 
 __all__ = [
     "Explainable",
+    "ResultDict",
     "BacktestResult",
     "GreeksResult",
     "ReturnMoments",
@@ -62,10 +63,12 @@ class Explainable:
         rows: list[tuple[str, str]] = []
         if dataclasses.is_dataclass(self):
             for f in dataclasses.fields(self):
-                if f.name == "notes":
+                if f.name == "notes" or f.name.startswith("_"):
                     continue
                 value = getattr(self, f.name)
                 rows.append((f.name, _format_cell(value)))
+        elif isinstance(self, dict):
+            rows = [(str(k), _format_cell(v)) for k, v in self.items() if str(k) != "notes"]
         cells = "".join(
             f'<tr><td style="color:#767676;padding:2px 14px 2px 0;white-space:nowrap">{html.escape(k)}</td>'
             f'<td style="text-align:right;padding:2px 0;font-variant-numeric:tabular-nums">{html.escape(v)}</td></tr>'
@@ -80,6 +83,47 @@ class Explainable:
             f'border-bottom:1px solid #e8e8e8">{cells}</table>'
             f'<p style="margin:10px 0 0 0;line-height:1.45">{text}</p></div>'
         )
+
+
+class ResultDict(dict, Explainable):  # type: ignore[type-arg]
+    """A result that is still a dict, and also reads and explains itself.
+
+    Functions that used to return plain dicts return these. Everything
+    that worked on the dict still works: indexing, ``in``, iteration,
+    ``json.dumps``, equality with a dict, mutation and
+    ``isinstance(result, dict)``. Added: attribute access
+    (``result.pbo`` as well as ``result["pbo"]``), :meth:`summary` and
+    :meth:`explain` in plain English, :meth:`to_dict`, and a notebook
+    table. Subclasses write the sentences; the fallback lists the
+    scalar fields.
+    """
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        try:
+            return self[name]
+        except KeyError:
+            raise AttributeError(
+                f"{type(self).__name__} has no field {name!r}; its fields are {list(self)}"
+            ) from None
+
+    def __dir__(self) -> list[str]:
+        keys = {k for k in self if isinstance(k, str) and k.isidentifier()}
+        return sorted(set(super().__dir__()) | keys)
+
+    def to_dict(self) -> dict[str, Any]:
+        """A plain dict with the same contents."""
+        return dict(self)
+
+    def summary(self) -> str:
+        """The result in plain English; the fallback lists scalar fields."""
+        parts = [
+            f"{str(k).replace('_', ' ')} {_format_cell(v)}"
+            for k, v in self.items()
+            if isinstance(v, (bool, int, float, str)) and str(k) != "notes"
+        ]
+        return f"{type(self).__name__}: " + "; ".join(parts) + "." if parts else type(self).__name__
 
 
 def _format_cell(value: object) -> str:

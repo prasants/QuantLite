@@ -7,10 +7,17 @@ not what happens to any particular person over time.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 from numpy.typing import ArrayLike
+from scipy import stats
+
+from ..core.types import ResultDict
 
 __all__ = [
+    "RuinReport",
+    "ruin_check",
     "time_average",
     "ensemble_average",
     "ergodicity_gap",
@@ -182,11 +189,46 @@ def leverage_effect(
     return result
 
 
+class DominanceResult(ResultDict):
+    """The result of :func:`geometric_mean_dominance`, which explains itself."""
+
+    def summary(self) -> str:
+        a, b = self["g_mean_a"], self["g_mean_b"]
+        text = f"A compounds at {a:+.3%} a period and B at {b:+.3%}, a margin of {self['margin']:.3%}."
+        p = self.get("p_value", float("nan"))
+        if isinstance(p, float) and not math.isnan(p):
+            winner = self["dominant"]
+            n, ahead = self["n_paired"], self["periods_a_ahead"]
+            if ahead in (0, n) and winner != "neither":
+                return text + f" {winner} was ahead in every one of the {n:,} periods."
+            text += f" A was ahead in {ahead:,} of the {n:,} periods."
+            if p < 0.05:
+                text += (
+                    f" Paired period by period, {winner}'s lead is unlikely to be luck (p = {p:.2g})."
+                )
+            else:
+                text += (
+                    f" Paired period by period, the lead is within what luck produces "
+                    f"(p = {p:.2f}): neither can be said to dominate."
+                )
+        else:
+            text += (
+                " The two series have different lengths, so they cannot be paired, and this "
+                "compares point estimates only."
+            )
+        return text
+
+
 def geometric_mean_dominance(
     returns_a: ArrayLike,
     returns_b: ArrayLike,
-) -> dict[str, object]:
-    """Test whether strategy A dominates strategy B in geometric mean.
+) -> DominanceResult:
+    """Compare the geometric mean growth of two strategies, with a paired test.
+
+    ``dominant`` names whichever compounds faster in the sample. When the
+    two series have the same length, taken to mean the same periods, a
+    paired t-test on the per-period difference in log growth says whether
+    that lead could be luck.
 
     Parameters
     ----------
@@ -197,9 +239,17 @@ def geometric_mean_dominance(
 
     Returns
     -------
-    dict
-        Keys: 'g_mean_a', 'g_mean_b', 'dominant' ('A', 'B', or 'neither'),
-        'margin' (absolute difference).
+    DominanceResult
+        A dict, which also explains itself, with keys 'g_mean_a',
+        'g_mean_b', 'dominant' ('A', 'B', or 'neither'), 'margin'
+        (absolute difference), and, for paired series, 't_statistic',
+        'p_value' (two-sided), 'n_paired' and 'periods_a_ahead' (periods
+        in which A's return beat B's); NaN and 0 otherwise.
+
+    Notes
+    -----
+    The paired test assumes the period differences are independent; with
+    strong autocorrelation its p-value is too small.
     """
     g_a = time_average(returns_a)
     g_b = time_average(returns_b)
@@ -212,9 +262,29 @@ def geometric_mean_dominance(
     else:
         dominant = "neither"
 
-    return {
-        "g_mean_a": g_a,
-        "g_mean_b": g_b,
-        "dominant": dominant,
-        "margin": margin,
-    }
+    a, b = _to_array(returns_a), _to_array(returns_b)
+    t_stat, p_value, n_paired, ahead = float("nan"), float("nan"), 0, 0
+    if len(a) == len(b) and len(a) >= 3:
+        diff = np.log1p(a) - np.log1p(b)
+        ahead = int(np.sum(diff > 0))
+        sd = float(np.std(diff, ddof=1))
+        n_paired = len(diff)
+        if sd > 0:
+            t_stat = float(np.mean(diff) / (sd / math.sqrt(n_paired)))
+            p_value = float(2.0 * stats.t.sf(abs(t_stat), df=n_paired - 1))
+        else:
+            t_stat, p_value = (0.0, 1.0) if np.mean(diff) == 0 else (math.copysign(math.inf, np.mean(diff)), 0.0)
+
+    return DominanceResult(
+        g_mean_a=g_a,
+        g_mean_b=g_b,
+        dominant=dominant,
+        margin=margin,
+        t_statistic=t_stat,
+        p_value=p_value,
+        n_paired=n_paired,
+        periods_a_ahead=ahead,
+    )
+
+
+from .ruin import RuinReport, ruin_check  # noqa: E402

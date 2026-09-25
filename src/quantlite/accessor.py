@@ -8,10 +8,12 @@ nothing and removes a step from every call::
     returns.ql.cvar(0.01)                # a float, from risk.metrics.cvar
     returns.ql.versus_gaussian()         # VersusGaussian, with explain()
     returns.ql.honesty_check(n_trials=8) # HonestyReport
+    returns.ql.ruin_check(leverage=2)    # RuinReport
     returns.ql.garch(model="gjr")        # GARCHFit
 
     frame.ql.hrp()                       # PortfolioWeights
     frame.ql.regimes(n_regimes=3)        # regime labels
+    frame.ql.dcc()                       # DCCFit: correlations over time
     frame.ql.versus_gaussian()           # one VersusGaussian per column
 
 Thin delegation only. Every method calls the public function of the
@@ -71,6 +73,12 @@ class SeriesAccessor:
 
         return honesty_check(self._values(), **kwargs)
 
+    def ruin_check(self, **kwargs: Any) -> Any:
+        """See :func:`quantlite.ergodicity.ruin.ruin_check`."""
+        from .ergodicity.ruin import ruin_check
+
+        return ruin_check(self._values(), **kwargs)
+
     def garch(self, **kwargs: Any) -> Any:
         """See :func:`quantlite.volatility.fit_garch`."""
         from .volatility import fit_garch
@@ -105,6 +113,12 @@ class FrameAccessor:
             str(col): versus_gaussian(self._df[col].to_numpy(dtype=float), **kwargs)
             for col in self._df.columns
         }
+
+    def dcc(self, **kwargs: Any) -> Any:
+        """Dynamic conditional correlation; see :func:`quantlite.volatility.fit_dcc`."""
+        from .volatility import fit_dcc
+
+        return fit_dcc(self._df, **kwargs)
 
     def honesty_check(self, **kwargs: Any) -> dict[str, Any]:
         """One :class:`HonestyReport` per column."""

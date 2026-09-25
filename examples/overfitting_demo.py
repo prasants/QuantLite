@@ -40,6 +40,14 @@ with TrialTracker("random_mining") as tracker:
     best = tracker.best_trial
 
 best_sharpe = best["sharpe"]
+# What luck alone would produce: the expected best of 50 Sharpe ratios
+# that scatter as widely as these did, none with any skill.
+from quantlite.forensics import expected_max_sharpe  # noqa: E402
+
+luck = expected_max_sharpe(
+    n_trials, n_obs, sharpe_variance=float(np.var(all_sharpes, ddof=1)), periods_per_year=252,
+)
+print(f"Best Sharpe {best_sharpe:.2f}; luck alone predicts about {luck:.2f}; PBO on this sample {pbo:.0%}")
 
 fig, ax = plt.subplots(figsize=(10, 5))
 n_bins, bins, patches = ax.hist(
@@ -67,18 +75,19 @@ ax.annotate(
     bbox={"boxstyle": "round,pad=0.2", "fc": "white", "ec": "none", "alpha": 0.9},
 )
 
-ax.text(
-    0.02, 0.95, f"PBO: {pbo:.0%}",
-    transform=ax.transAxes,
-    fontsize=12,
+ax.axvline(x=luck, color=FEW_PALETTE["grey_dark"], linewidth=1.0, linestyle=":")
+ax.annotate(
+    f"luck alone: about {luck:.2f}",
+    xy=(luck, max(n_bins) * 0.65),
+    fontsize=10,
     color=FEW_PALETTE["grey_dark"],
-    va="top",
-    bbox={"boxstyle": "round,pad=0.3", "fc": "white", "ec": FEW_PALETTE["grey_light"]},
+    ha="right",
+    bbox={"boxstyle": "round,pad=0.2", "fc": "white", "ec": "none", "alpha": 0.9},
 )
 
 ax.set_xlabel("Sharpe Ratio")
 ax.set_ylabel("Number of strategies")
-ax.set_title("Strategy Mining: 50 Trials, 1 'Winner'")
+ax.set_title("Strategy mining: 50 strategies of pure noise, 1 'winner'")
 fig.savefig(OUT / "overfitting_trials.png", dpi=150, bbox_inches="tight")
 plt.close(fig)
 print(f"Saved {OUT / 'overfitting_trials.png'}")

@@ -270,7 +270,7 @@ def plot_regime_summary(
     apply_few_theme()
 
     labels = np.asarray(regime_labels)
-    ret = returns.values if isinstance(returns, pd.Series) else np.asarray(returns)
+    ret = returns.to_numpy(dtype=float) if isinstance(returns, pd.Series) else np.asarray(returns, dtype=float)
 
     unique = sorted(set(labels))
     regime_colours = [
@@ -444,7 +444,7 @@ def plot_whatif_comparison(
     for i, (scenario, row) in enumerate(data.iterrows()):
         offset = (i - n_scenarios / 2 + 0.5) * width
         bars = ax.bar(
-            x + offset, row.values, width * 0.9,
+            x + offset, row.to_numpy(dtype=float), width * 0.9,
             color=colours[i % len(colours)], label=scenario,
             edgecolor="white", linewidth=0.5,
         )

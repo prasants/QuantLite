@@ -178,7 +178,7 @@ def main():
     )
 
     print("Generating ensemble charts...")
-    # Ensemble — use 4+ strategies for an informative agreement matrix
+    # Ensemble: use 4+ strategies for an informative agreement matrix
     from quantlite.portfolio.optimisation import black_litterman, hrp_weights
 
     hrp = hrp_weights(returns_df)

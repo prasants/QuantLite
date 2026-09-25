@@ -167,6 +167,6 @@ asyncio.run(live_monitoring())
 
 ## What Next?
 
-- **Deep dive into any module** — every section in the sidebar covers one capability in detail
-- **API Reference** — see [API Reference](api.md) for every public function
-- **Architecture** — see [Architecture](architecture.md) for design philosophy and contributing guidelines
+- **Deep dive into any module**: every section in the sidebar covers one capability in detail
+- **API Reference**: see [API Reference](api.md) for every public function
+- **Architecture**: see [Architecture](architecture.md) for design philosophy and contributing guidelines

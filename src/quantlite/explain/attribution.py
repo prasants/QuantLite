@@ -112,7 +112,7 @@ def _component_risk(
     if abs(comp_sum) > 1e-10:
         components = components * (base_risk / comp_sum)
 
-    return components
+    return np.asarray(components)
 
 
 def marginal_risk_contribution(
@@ -199,7 +199,7 @@ def factor_attribution(
             )
             # Momentum: winners minus losers (trailing mean)
             if ret.shape[0] >= 60:
-                trailing = pd.DataFrame(ret).rolling(60).mean().iloc[-1].values
+                trailing = pd.DataFrame(ret).rolling(60).mean().iloc[-1].to_numpy(dtype=float)
                 t_order = np.argsort(trailing)
                 factor_dict["Momentum"] = (
                     ret[:, t_order[half:]].mean(axis=1)

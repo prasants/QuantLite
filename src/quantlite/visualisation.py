@@ -41,7 +41,7 @@ def plot_time_series(
 
     if indicators:
         for label, series in indicators.items():
-            plt.plot(series.index, series.values, label=label, linestyle="--")
+            plt.plot(series.index, series.to_numpy(dtype=float), label=label, linestyle="--")
 
     plt.title(title)
     plt.xlabel("Date / Index")
@@ -125,7 +125,7 @@ def plot_equity_curve(
         equity_series = pd.Series(equity_series)
 
     plt.figure(figsize=figsize)
-    plt.plot(equity_series.index, equity_series.values, label="Equity Curve")
+    plt.plot(equity_series.index, equity_series.to_numpy(dtype=float), label="Equity Curve")
     plt.title("Equity Curve")
     plt.xlabel("Date / Index")
     plt.ylabel("Value")
@@ -136,7 +136,7 @@ def plot_equity_curve(
         dd = (equity_series - roll_max) / roll_max
         dd_mask = dd < 0
         plt.fill_between(
-            equity_series.index, equity_series.values, roll_max,
+            equity_series.index, equity_series.to_numpy(dtype=float), roll_max,
             where=dd_mask, color="red", alpha=0.2, label="Drawdown",
         )
 

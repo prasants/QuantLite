@@ -43,7 +43,7 @@ with TrialTracker("momentum_search") as tracker:
 **`TrialTracker(name: str = "unnamed")`**
 
 - `log(params=None, sharpe=0.0, returns=None)` - Log a single trial
-- `overfitting_probability(n_splits=10)` - Estimate PBO via CSCV (if returns available) or heuristic
+- `overfitting_probability(n_splits=10)` - PBO by CSCV, from the logged return series. Without return series there is nothing to compute; the old fallback, `1 - 1/n`, is still returned for compatibility but warns that it is a heuristic about the number of trials, not a probability
 - `best_trial` - Property returning the trial with highest Sharpe
 
 ## Probability of Backtest Overfitting (CSCV)
@@ -55,12 +55,18 @@ probability_of_backtest_overfitting(
 ) -> dict
 ```
 
-Implements Combinatorially Symmetric Cross-Validation. Splits the data into S temporal subsets, forms all C(S, S/2) train/test combinations, and computes the rank correlation between in-sample and out-of-sample performance. PBO is the fraction of combinations where rank correlation is negative.
+The combinatorially symmetric cross-validation of Bailey, Borwein, Lopez de Prado and Zhu (2017). The observations are cut into S consecutive blocks, and every way of choosing half of them as the training set is tried: C(10, 5) = 252 splits by default. In each split, the strategy with the best in-sample Sharpe ratio is found, and its Sharpe ratio on the other half is ranked among all the strategies'. PBO is the share of splits in which that out-of-sample rank is at or below the median: how often picking the in-sample winner did no better than a coin.
 
-**Returns:** Dictionary with keys:
-- `pbo`: Probability of Backtest Overfitting in [0, 1]
-- `rank_correlations`: list of rank correlations per combination
-- `n_combinations`: number of combinations evaluated
+**Returns:** a dict, which also explains itself (`result.explain()`), with keys:
+- `pbo`: probability of backtest overfitting, in [0, 1]
+- `n_combinations`: number of train/test splits
+- `n_trials`: number of strategies
+- `logits`: per split, the logit of the in-sample winner's out-of-sample relative rank; at or below zero means the bottom half
+- `rank_correlations`: per split, the Spearman correlation between in-sample and out-of-sample Sharpe ratios across all strategies, a diagnostic
+
+**Changed in 1.12.** Earlier versions reported as `pbo` the share of splits in which the rank correlation across all strategies was negative. That is a different statistic, and it overstated overfitting when a few genuinely good strategies sat among many poor ones: with one real edge among 49 strategies of noise it averaged 0.27, against about 0.10 for the published PBO. `rank_correlations` is still returned.
+
+**One sample is noisy.** PBO is estimated from one history, and the splits all share it. Across 200 samples of 50 strategies of pure noise, 500 observations each, PBO averaged 51%, as it should; but one sample in ten came in below 28% and one in ten above 76%. Read it alongside the deflated Sharpe ratio, not instead of it.
 
 **Example:**
 

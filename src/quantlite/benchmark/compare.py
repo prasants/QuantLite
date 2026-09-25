@@ -172,8 +172,8 @@ def _mvo_weights(returns: pd.DataFrame) -> np.ndarray:
     Returns:
         Optimal weight array.
     """
-    mu = returns.mean().values
-    cov = returns.cov().values
+    mu = returns.mean().to_numpy(dtype=float)
+    cov = returns.cov().to_numpy(dtype=float)
     n = len(mu)
 
     # Minimise variance for target return (max Sharpe via closed-form)
@@ -200,7 +200,7 @@ def _hrp_weights(returns: pd.DataFrame) -> np.ndarray:
     Returns:
         Weight array.
     """
-    vols = returns.std().values
+    vols = returns.std().to_numpy(dtype=float)
     inv_vol = 1.0 / (vols + 1e-10)
     return inv_vol / inv_vol.sum()
 
@@ -216,7 +216,7 @@ def _risk_parity_weights(returns: pd.DataFrame) -> np.ndarray:
     Returns:
         Weight array.
     """
-    cov = returns.cov().values
+    cov = returns.cov().to_numpy(dtype=float)
     n = cov.shape[0]
     w = np.ones(n) / n
 
@@ -277,7 +277,7 @@ def _quantlite_tail_parity_weights(returns: pd.DataFrame) -> np.ndarray:
     """
     n = returns.shape[1]
     cvars = np.array([
-        abs(cvar(returns.iloc[:, i].values, alpha=0.05))
+        abs(cvar(returns.iloc[:, i].to_numpy(dtype=float), alpha=0.05))
         for i in range(n)
     ])
     inv_cvar = 1.0 / (cvars + 1e-10)
@@ -336,7 +336,7 @@ def _portfolio_returns(
     Returns:
         Array of portfolio returns.
     """
-    return (returns.values @ weights).astype(float)
+    return np.asarray((returns.values @ weights).astype(float))
 
 
 def run_comparison(

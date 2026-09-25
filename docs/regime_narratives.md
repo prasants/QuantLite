@@ -61,7 +61,7 @@ text = transition_narrative(
 print(text)
 ```
 
-**Returns:** `str` — Human-readable transition descriptions.
+**Returns:** `str`. Human-readable transition descriptions.
 
 ---
 

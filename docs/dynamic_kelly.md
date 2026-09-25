@@ -6,8 +6,8 @@ The Kelly criterion tells you the optimal fraction of your capital to bet: the f
 
 The `quantlite.portfolio.dynamic_kelly` module adds two critical extensions:
 
-1. **Rolling Kelly** — re-estimates the optimal fraction on a rolling window, adapting to changing market conditions.
-2. **Drawdown circuit breaker** — automatically reduces position size when the portfolio drawdown exceeds a threshold, preventing the geometric drag of deep losses.
+1. **Rolling Kelly**: re-estimates the optimal fraction on a rolling window, adapting to changing market conditions.
+2. **Drawdown circuit breaker**: automatically reduces position size when the portfolio drawdown exceeds a threshold, preventing the geometric drag of deep losses.
 
 All optimisation uses `scipy.optimize.minimize_scalar` (not grid search), which is both faster and more precise.
 
@@ -33,7 +33,7 @@ print(f"Optimal Kelly: {f:.3f}")
 | `returns` | array-like | Simple returns |
 | `max_fraction` | `float` | Upper bound on Kelly fraction |
 
-**Returns:** `float` — optimal Kelly fraction.
+**Returns:** `float`. Optimal Kelly fraction.
 
 ---
 

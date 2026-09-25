@@ -74,15 +74,33 @@ class TestRollingMetrics:
 
 
 class TestTradeAnalysis:
+    @pytest.fixture()
+    def switching(self):
+        rng = np.random.default_rng(7)
+        n = 300
+        dates = pd.bdate_range("2021-01-01", periods=n)
+        prices = pd.DataFrame({
+            "A": 100 * np.cumprod(1 + rng.normal(0.0004, 0.012, n)),
+            "B": 80 * np.cumprod(1 + rng.normal(0.0001, 0.012, n)),
+        }, index=dates)
+
+        def alloc(ctx: BacktestContext) -> dict[str, float]:
+            h = ctx.historical_returns
+            if len(h) < 10:
+                return {"A": 0.5, "B": 0.5}
+            m = h.iloc[-10:].sum()
+            return {"A": 0.9, "B": 0.1} if m["A"] > m["B"] else {"A": 0.1, "B": 0.9}
+
+        return prices, run_backtest(prices, alloc)
 
     def test_returns_dict(self, backtest_result) -> None:
-        ta = trade_analysis(backtest_result)
+        with pytest.warns(FutureWarning, match="buying counts as winning"):
+            ta = trade_analysis(backtest_result)
         assert isinstance(ta, dict)
         assert "win_rate" in ta
         assert "profit_factor" in ta
 
-    def test_known_win_rate(self) -> None:
-        """Verify win rate on a trivially constructed result."""
+    def test_legacy_numbers_are_kept_with_a_warning(self) -> None:
         from quantlite.backtesting.engine import BacktestResult
 
         result = BacktestResult(
@@ -95,9 +113,53 @@ class TestTradeAnalysis:
             metrics={},
             drawdown_series=pd.Series([0, 0]),
         )
-        ta = trade_analysis(result)
-        # First trade: delta +1.0 (win), second: delta -0.5 (loss)
+        with pytest.warns(FutureWarning):
+            ta = trade_analysis(result)
         assert abs(ta["win_rate"] - 0.5) < 1e-6
+        assert ta["turnover"] == pytest.approx(1.5)
+        assert "pass prices=" in ta.explain()
+
+    def test_position_profits_reconcile_with_the_backtest(self, switching) -> None:
+        prices, result = switching
+        ta = trade_analysis(result, prices)
+        assert ta["pnl_measured"] and ta["n_positions"] == ta["n_trades"] > 5
+        # Rebuild each position's net profit and check they sum to the
+        # backtest's total gain, less the costs of any closing trades.
+        w = result.weights_over_time.to_numpy()
+        v = result.portfolio_value.to_numpy()
+        r = prices.pct_change().fillna(0.0).to_numpy()
+        earned = (w[:-1] * v[:-1, None] * r[1:]).sum()
+        total_cost = sum(tr["cost"] for tr in result.trades)
+        initial = v[0] + sum(tr["cost"] for tr in result.trades if tr["date"] == prices.index[0])
+        assert v[-1] - initial == pytest.approx(earned - total_cost, rel=1e-9)
+        wins, losses = ta["avg_win"] * ta["win_rate"], ta["avg_loss"] * (1 - ta["win_rate"])
+        assert (wins + losses) * ta["n_positions"] == pytest.approx(earned - total_cost, rel=1e-6)
+
+    def test_a_single_position_by_hand(self) -> None:
+        dates = pd.bdate_range("2022-01-03", periods=4)
+        prices = pd.DataFrame({"A": [100.0, 110.0, 99.0, 99.0]}, index=dates)
+        result = run_backtest(prices, lambda ctx: {"A": 1.0})
+        ta = trade_analysis(result, prices)
+        cost = result.trades[0]["cost"]
+        v0 = result.portfolio_value.iloc[0]
+        expected = v0 * (1.10 * 0.90 - 1.0) - cost  # held through +10% and -10%
+        assert ta["n_positions"] == 1
+        assert ta["avg_loss"] == pytest.approx(expected, rel=1e-9)
+        assert ta["win_rate"] == 0.0
+
+    def test_prices_must_match(self, switching) -> None:
+        prices, result = switching
+        with pytest.raises(ValueError, match="same dates"):
+            trade_analysis(result, prices.iloc[1:])
+        with pytest.raises(ValueError, match="lack assets"):
+            trade_analysis(result, prices[["A"]])
+
+    def test_no_trades(self) -> None:
+        from quantlite.backtesting.engine import BacktestResult
+
+        empty = BacktestResult(pd.Series([1.0]), pd.DataFrame({"A": [0.0]}), [], {}, pd.Series([0.0]))
+        ta = trade_analysis(empty)
+        assert ta["n_trades"] == 0 and ta.explain() == "No trades were made."
 
 
 class TestRegimeAttribution:

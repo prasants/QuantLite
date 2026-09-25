@@ -25,6 +25,7 @@ from __future__ import annotations
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -91,7 +92,7 @@ class OnlineRegimeDetector:
         self._buffer: deque[float] = deque(maxlen=window_size)
         self._observation_count = 0
         self._last_regime: int | None = None
-        self._model: object | None = None  # RegimeModel
+        self._model: Any = None  # RegimeModel once fitted
         self._updates_since_fit = 0
         self._history: list[RegimeUpdate] = []
 
@@ -196,9 +197,8 @@ class OnlineRegimeDetector:
         ):
             self._fit_from_buffer()
 
-        probs = self._infer_current_probabilities()
-        if probs is None:
-            probs = np.ones(self._n_regimes) / self._n_regimes
+        inferred = self._infer_current_probabilities()
+        probs = inferred if inferred is not None else np.ones(self._n_regimes) / self._n_regimes
 
         regime = int(np.argmax(probs))
         confidence = float(probs[regime])
@@ -268,6 +268,6 @@ class OnlineRegimeDetector:
         arr = np.array(list(self._buffer), dtype=float)
         try:
             probs = regime_probabilities(self._model, arr)
-            return probs[-1]  # Last observation's probabilities
+            return np.asarray(probs[-1])  # Last observation's probabilities
         except Exception:
             return None

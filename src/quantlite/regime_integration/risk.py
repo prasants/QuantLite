@@ -12,6 +12,8 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from ..core.types import ResultDict
+
 __all__ = [
     "regime_conditional_var",
     "regime_conditional_cvar",
@@ -173,12 +175,26 @@ def regime_risk_summary(
     return result
 
 
+class TransitionRiskResult(ResultDict):
+    """The result of :func:`regime_transition_risk`, which explains itself."""
+
+    def summary(self) -> str:
+        worse = getattr(self, "_worse", None)
+        if worse is not None and not worse:
+            return "No regime counts as worse than the current one, so there is nothing to enter."
+        return (
+            f"From regime {getattr(self, '_current', '?')}, the chance of having entered a worse regime "
+            f"is {self['1_step']:.1%} within 1 step, {self['5_step']:.1%} within 5 and "
+            f"{self['21_step']:.1%} within 21."
+        )
+
+
 def regime_transition_risk(
     transition_matrix: np.ndarray,
     current_regime: int,
     worse_regimes: list[int] | None = None,
-) -> dict[str, float]:
-    """Probability of transitioning to a worse regime within 1, 5, 21 steps.
+) -> TransitionRiskResult:
+    """Probability of entering a worse regime within 1, 5 and 21 steps.
 
     By default, regimes with lower indices are considered "worse"
     (matching the convention where regime 0 = crisis, sorted by mean
@@ -192,21 +208,39 @@ def regime_transition_risk(
             all regimes with index less than *current_regime*.
 
     Returns:
-        Dictionary with keys ``"1_step"``, ``"5_step"``, ``"21_step"``
-        mapping to cumulative probabilities of entering a worse regime.
+        A dict, which also explains itself, with keys ``"1_step"``,
+        ``"5_step"`` and ``"21_step"``: the probability of having entered
+        a worse regime at any point within that many steps.
+
+    Notes:
+        Before QuantLite 1.12 these were the probabilities of being in a
+        worse regime at exactly that step, which understates the risk of
+        entering one: a path can enter a crisis and leave it again before
+        step 21. They are now first-passage probabilities, as documented.
     """
     tm = np.asarray(transition_matrix, dtype=float)
 
     if worse_regimes is None:
         worse_regimes = [i for i in range(current_regime)]
 
-    if not worse_regimes:
-        return {"1_step": 0.0, "5_step": 0.0, "21_step": 0.0}
+    def labelled(result: TransitionRiskResult) -> TransitionRiskResult:
+        object.__setattr__(result, "_current", current_regime)
+        object.__setattr__(result, "_worse", list(worse_regimes or []))
+        return result
 
-    result: dict[str, float] = {}
+    if not worse_regimes:
+        return labelled(TransitionRiskResult({"1_step": 0.0, "5_step": 0.0, "21_step": 0.0}))
+    if current_regime in worse_regimes:
+        return labelled(TransitionRiskResult({"1_step": 1.0, "5_step": 1.0, "21_step": 1.0}))
+
+    # Make the worse regimes absorbing: once entered, a path stays counted.
+    absorbing = tm.copy()
+    for w in worse_regimes:
+        absorbing[w] = 0.0
+        absorbing[w, w] = 1.0
+    result = TransitionRiskResult()
     for label, steps in [("1_step", 1), ("5_step", 5), ("21_step", 21)]:
-        # Probability of being in any worse regime after k steps
-        mat_k = np.linalg.matrix_power(tm, steps)
+        mat_k = np.linalg.matrix_power(absorbing, steps)
         prob = sum(float(mat_k[current_regime, w]) for w in worse_regimes)
         result[label] = min(prob, 1.0)
-    return result
+    return labelled(result)

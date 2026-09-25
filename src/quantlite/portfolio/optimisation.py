@@ -477,7 +477,7 @@ def max_sharpe_weights(
         port_vol = float(np.sqrt(w @ cov @ w))
         if port_vol < 1e-12:
             return 0.0
-        return -(port_ret - rf_periodic) / port_vol
+        return float(-(port_ret - rf_periodic) / port_vol)
 
     constraints = [{"type": "eq", "fun": lambda w: np.sum(w) - 1.0}]
     bounds = [(0.0, 1.0)] * n if long_only else [(None, None)] * n

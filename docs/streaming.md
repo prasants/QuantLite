@@ -6,8 +6,8 @@ QuantLite provides real-time price streaming from cryptocurrency exchanges via W
 
 The streaming system is built around two core components:
 
-- **`PriceStream`** — the main streaming class that manages connections, dispatches ticks, and handles reconnection
-- **`PriceTick`** — a dataclass representing a single price observation with symbol, price, volume, bid/ask, and timestamp
+- **`PriceStream`**: the main streaming class that manages connections, dispatches ticks, and handles reconnection
+- **`PriceTick`**: a dataclass representing a single price observation with symbol, price, volume, bid/ask, and timestamp
 
 Streaming uses [CCXT](https://github.com/ccxt/ccxt) under the hood, supporting 100+ exchanges. WebSocket streaming (via CCXT Pro) is preferred, with automatic fallback to REST polling if unavailable.
 
@@ -54,8 +54,8 @@ A single price observation from a streaming feed.
 
 **Methods:**
 
-- `spread() -> float | None` — returns the bid-ask spread, or `None` if bid/ask are unavailable
-- `mid_price() -> float | None` — returns the mid price, or `None` if bid/ask are unavailable
+- `spread() -> float | None`: returns the bid-ask spread, or `None` if bid/ask are unavailable
+- `mid_price() -> float | None`: returns the mid price, or `None` if bid/ask are unavailable
 
 ### `PriceStream`
 
@@ -75,11 +75,11 @@ Streaming price feed with async iterator and callback interfaces.
 
 **Methods:**
 
-- `on_tick(callback)` — register a callback invoked on each new tick
-- `remove_callback(callback)` — remove a previously registered callback
-- `start()` — start the streaming feed (async)
-- `stop()` — stop the feed and clean up resources (async)
-- `is_running` — property indicating whether the stream is active
+- `on_tick(callback)`: register a callback invoked on each new tick
+- `remove_callback(callback)`: remove a previously registered callback
+- `start()`: start the streaming feed (async)
+- `stop()`: stop the feed and clean up resources (async)
+- `is_running`: property indicating whether the stream is active
 
 **Context manager:** `PriceStream` supports `async with` for automatic start/stop.
 

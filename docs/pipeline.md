@@ -71,18 +71,21 @@ Construct portfolio weights with optional regime-aware defensive tilting.
 
 **Returns:** `dict[str, float]` mapping asset names to weights summing to 1.0.
 
-### `backtest(returns_df, weights, rebalance="monthly")`
+### `backtest(returns_df, weights, rebalance="daily")`
 
-Run a portfolio backtest with fixed target weights.
+Run a portfolio backtest with fixed target weights. The portfolio starts
+at its targets and is reset to them at each rebalance; in between,
+holdings drift with prices. Weights that sum to less than one leave the
+rest in cash.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `returns_df` | DataFrame | required | Asset returns |
 | `weights` | dict[str, float] | required | Target weights |
-| `rebalance` | str | "monthly" | "daily", "weekly", or "monthly" |
+| `rebalance` | str | "daily" | "daily", "weekly" (first period of each calendar week) or "monthly" (first of each month); without dates, every 5 or 21 rows |
 | `initial_capital` | float | 10000.0 | Starting portfolio value |
 
-**Returns:** Dictionary containing:
+**Returns:** a dict, which also explains itself (`result.explain()`), containing:
 
 | Key | Type | Description |
 |-----|------|-------------|
@@ -91,9 +94,17 @@ Run a portfolio backtest with fixed target weights.
 | `total_return` | float | Total percentage return |
 | `annualised_return` | float | Annualised return |
 | `annualised_volatility` | float | Annualised volatility |
-| `sharpe_ratio` | float | Sharpe ratio |
+| `sharpe_ratio` | float | Annualised return over annualised volatility |
 | `max_drawdown` | float | Maximum drawdown (negative) |
 | `weights` | dict | The input weights |
+| `rebalance` | str | The schedule used |
+
+**Changed in 1.12.** `rebalance` used to be accepted and ignored: every
+backtest rebalanced daily, although the documented default was monthly.
+The default is now `"daily"`, so calls that did not set it return what
+they always did, and `"weekly"` and `"monthly"` now do what they say.
+Weights naming an asset the returns do not have now raise, where they
+used to be silently ignored.
 
 ### `tearsheet(backtest_result, regimes=None, save=None)`
 

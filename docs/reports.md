@@ -1,6 +1,6 @@
 # Tearsheet Reports
 
-QuantLite's tearsheet engine generates professional portfolio reports from backtest results, with interactive charts and clean, print-friendly layouts following Stephen Few's visual design principles.
+QuantLite's tearsheet engine generates professional portfolio reports from backtest results, with embedded charts and clean, print-friendly layouts following Stephen Few's visual design principles.
 
 ## Overview
 
@@ -28,7 +28,7 @@ Generate a complete tearsheet report.
 |-----------|------|---------|-------------|
 | `backtest_result` | `BacktestResult` | required | Backtest result with `portfolio_value` and optional `regime_labels` |
 | `save` | `str` | `"tearsheet.html"` | Output path. Use `.html` for HTML, `.pdf` for PDF |
-| `sections` | `list[str] \| None` | `None` (all) | Sections to include |
+| `sections` | `list[str] \| None` | `None` (all but `factors`) | Sections to include |
 | `title` | `str` | `"Portfolio Tearsheet"` | Report title |
 | `commentary` | `str \| None` | `None` | Optional commentary paragraph |
 
@@ -86,13 +86,17 @@ Per-regime metrics table showing annualised return, volatility, and Sharpe ratio
 tearsheet(result, sections=["regimes"], save="regimes.html")
 ```
 
+### Historical Crises (`stress`)
+
+The backtest replayed through every historical crisis its dates cover,
+with the worst-fall chart and a table of return, worst fall and time to
+recover. See [Historical Crises](historical_scenarios.md).
+
 ### Factor Exposure (`factors`)
 
-Placeholder section. Full factor analysis will be available in v0.8.
-
-### Stress Tests (`stress`)
-
-Placeholder section. Stress testing scenarios will be available in v0.6.
+Not in the default report. Factor exposure is a regression on factor
+returns, which a backtest result does not carry; the section says so and
+points to `quantlite.factors`.
 
 ## Customisation
 
@@ -121,21 +125,18 @@ tearsheet(
 
 | Feature | HTML | PDF |
 |---------|------|-----|
-| Interactive charts | Yes (with Plotly) | No |
+| Charts | Embedded matplotlib images | Embedded matplotlib images |
 | File size | Larger (embedded charts) | Smaller |
 | Print-friendly | Yes (via CSS) | Native |
-| Dependencies | matplotlib (Plotly optional) | matplotlib (weasyprint optional) |
+| Dependencies | matplotlib | matplotlib (weasyprint optional) |
 
 ### PDF Generation
 
 PDF output uses weasyprint when available for full-fidelity rendering. Without weasyprint, a minimal fallback PDF is generated.
 
 ```bash
-# Full PDF support
+# Full PDF support (HTML reports need nothing extra)
 pip install quantlite[pdf]
-
-# Interactive HTML charts
-pip install quantlite[report]
 ```
 
 ## Integration with Backtesting

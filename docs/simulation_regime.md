@@ -24,6 +24,7 @@ regime_switching_simulation(
     n_steps: int = 252,
     n_scenarios: int = 5000,
     seed: int = 42,
+    start_regime: int | str = 0,
 ) -> dict
 ```
 
@@ -38,6 +39,7 @@ Simulate return paths with regime-switching dynamics. Each regime has its own me
 | `n_steps` | int | Number of time steps per path (default 252 = one trading year) |
 | `n_scenarios` | int | Number of simulation paths (default 5,000) |
 | `seed` | int | Random seed |
+| `start_regime` | int or "stationary" | The regime every path starts in (default 0), or `"stationary"` to draw each start from the long-run distribution. Starting every path in one regime shapes the early part of every path; `result.explain()` shows the start next to that regime's long-run share |
 
 **Returns:** Dictionary with keys:
 
@@ -220,6 +222,8 @@ print(f"Scenarios searched:  {result['n_scenarios_searched']}")
 print(f"Closest cumulative:  {np.mean(result['closest_cumulative']):.2%}")
 print(f"Avg worst single day: {result['worst_day_mean']:.2%}")
 print(f"Mean path shape:     {result['mean_path'].shape}")
+print(f"Probability of a loss at least this large: {result['probability']:.2%}")
+print(result.explain())
 ```
 
 ![Reverse Stress Test](images/reverse_stress_test.png)
@@ -249,7 +253,8 @@ Compute comprehensive risk statistics from simulation output. Works with both si
 | `"var"` | dict | VaR at 90%, 95%, 99% confidence (positive = loss) |
 | `"cvar"` | dict | CVaR (Expected Shortfall) at 90%, 95%, 99% |
 | `"max_drawdown"` | dict | Statistics: mean, median, worst, best |
-| `"probability_of_ruin"` | dict | Probability of losing more than 10%, 20%, 50% |
+| `"probability_of_ruin"` | dict | Probability that a path falls 10%, 20% or 50% below its start at any point |
+| `"probability_of_terminal_loss"` | dict | The same levels, for the loss at the end of the path only |
 | `"mean_return"` | float | Mean of terminal returns |
 | `"median_return"` | float | Median of terminal returns |
 | `"std_return"` | float | Standard deviation |
@@ -263,6 +268,7 @@ Compute comprehensive risk statistics from simulation output. Works with both si
 | CVaR >> VaR | Heavy left tail; losses beyond VaR are severe |
 | CVaR ~ VaR | Thin tail; VaR is a reasonable risk summary |
 | High kurtosis (> 3) | Fat tails present; Gaussian assumptions will fail |
+| P(ruin) well above P(terminal loss) | Paths often fall hard and recover; a leveraged or margined position would not have survived to recover |
 | Negative skewness | Left tail is heavier; crash risk exceeds rally potential |
 | P(ruin 20%) significant | Material probability of severe loss; position sizing matters |
 
@@ -284,7 +290,16 @@ stats = simulation_summary(sim["returns"])
 print(f"VaR 95%:  {stats['var']['95%']:.2%}")
 print(f"CVaR 95%: {stats['cvar']['95%']:.2%}")
 print(f"Mean max drawdown: {stats['max_drawdown']['mean']:.2%}")
-print(f"P(loss > 20%): {stats['probability_of_ruin']['20%']:.2%}")
+print(f"P(ever 20% down): {stats['probability_of_ruin']['20%']:.2%}")
+print(f"P(ending 20% down): {stats['probability_of_terminal_loss']['20%']:.2%}")
+print(stats.explain())
 print(f"Skewness: {stats['skewness']:.2f}")
 print(f"Kurtosis: {stats['kurtosis']:.2f}")
 ```
+
+**Changed in 1.12.** `probability_of_ruin` used to count only paths that
+ended below each level. Ruin is touching it: a path that falls 50% in
+March and recovers by December was ruined in March. Over a year of daily
+steps the terminal-only count can miss half the paths that touched a 10%
+loss; it is kept as `probability_of_terminal_loss`. Drawdowns now count a
+loss in the first period, measuring from the starting value.

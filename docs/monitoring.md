@@ -5,7 +5,7 @@ question an allocator actually loses sleep over: *is this record
 deteriorating, and will I see it before it costs me?* The firewall
 ([`docs/firewall.md`](firewall.md)) makes each score reproducible and
 independently sourced; monitoring runs that machinery forward through time
-and raises an alarm when the picture turns — early enough to act.
+and raises an alarm when the picture turns, early enough to act.
 
 ## Dual-window scoring
 
@@ -16,7 +16,7 @@ so by the time the headline grade moves, the damage is done.
 
 So each observation is also scored over a **trailing window** of recent
 periods, compared against the **preceding window of equal length**. Equal
-length is the crux — it makes the comparison *length-fair*. A naive "recent
+length is the crux: it makes the comparison *length-fair*. A naive "recent
 vs. whole history" gap is contaminated by record length: the sufficiency
 component and the Deflated Sharpe both reward more data, so a short window
 scores lower regardless of performance and every record looks like it is
@@ -33,7 +33,7 @@ sub-year windows, so deterioration shows up early.
 
 `Cadence` covers `DAILY`, `WEEKLY`, `MONTHLY`, and `YEARLY`; the cadence sets
 the annualisation factor (252 / 52 / 12 / 1). A strategy can be monitored at
-several cadences in parallel by running several monitors — daily for fast
+several cadences in parallel by running several monitors: daily for fast
 tripwires, monthly and yearly for stable governance reporting.
 
 ## Alerts
@@ -44,7 +44,7 @@ carries the triggering snapshot's hash for traceability.
 
 | Kind | Severity | Fires when |
 | --- | --- | --- |
-| `TRAILING_DIVERGENCE` | warning | recent-window Sharpe falls `divergence_threshold` below the preceding equal-length window — the early-warning signal |
+| `TRAILING_DIVERGENCE` | warning | recent-window Sharpe falls `divergence_threshold` below the preceding equal-length window; the early-warning signal |
 | `NEW_CRITICAL_FLAG` | critical | a critical integrity flag (e.g. smoothing, short-volatility signature) appears that was absent in the prior snapshot |
 | `GRADE_DROP` | warning | the authoritative letter grade falls |
 | `SCORE_DROP` | warning | the expanding score falls more than `score_drop_threshold` versus the prior snapshot |
@@ -59,7 +59,7 @@ critical-flag transition catches manipulation that emerges over time.
 Every observation appends a `ScoreSnapshot` to an append-only,
 hash-chained `ScoreHistory`. Each snapshot commits to the previous snapshot's
 hash, so the sequence cannot be reordered, inserted into, or back-edited
-without breaking the chain — the monitoring analogue of the artifact content
+without breaking the chain: the monitoring analogue of the artifact content
 hash. `ScoreHistory.is_chain_valid()` verifies the whole chain end to end,
 and each snapshot's expanding score remains independently verifiable via the
 firewall. This is the tamper-evident track-record history an investment
@@ -86,8 +86,8 @@ assert monitor.history.is_chain_valid()
 
 ## Calibration is a partner decision
 
-The thresholds — `trailing_window`, `divergence_threshold`,
-`score_drop_threshold` — are deliberately parameters, not constants. Scores
+The thresholds (`trailing_window`, `divergence_threshold`,
+`score_drop_threshold`) are deliberately parameters, not constants. Scores
 move between observations for legitimate reasons, and the line between
 "normal variation" and "deteriorating" depends on the venue's risk appetite
 and the strategies it lists. Default values are sensible starting points;

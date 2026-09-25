@@ -15,6 +15,7 @@ and a model that assumes otherwise will be surprised on schedule.
     forecast = fit.forecast(horizon=10)
 """
 
+from .dcc import DCCFit, fit_dcc
 from .garch import (
     GARCHFit,
     arch_lm_test,
@@ -41,4 +42,6 @@ __all__ = [
     "fit_garch",
     "arch_lm_test",
     "ljung_box_test",
+    "DCCFit",
+    "fit_dcc",
 ]

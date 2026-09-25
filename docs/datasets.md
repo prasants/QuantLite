@@ -14,12 +14,11 @@ ql.doctor()
 ```
 
 ```text
-QuantLite 1.11.0 on Python 3.12.12 (darwin)
+QuantLite 1.12.0 on Python 3.12.12 (darwin)
 
   yahoo   installed  Yahoo Finance connector: fetch(..., source='yahoo')
   crypto  installed  Exchange OHLCV, order books, funding history: ...
   fred    installed  FRED macro series by API key: fetch(..., source='fred')
-  plotly  installed  Interactive charts: backend='plotly' on viz functions
   pdf     missing    PDF tearsheets (also needs the pango and cairo system libraries)
                      pip install quantlite[pdf]   (needs weasyprint)
   all     installed  HMM regime detection: detect_regimes(method='hmm'); ...

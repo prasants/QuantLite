@@ -27,28 +27,15 @@ jobs:
           pip install -e ".[all,dev]"
 
       - name: Lint with ruff
-        run: ruff check src/ tests/
+        run: ruff check src/ tests/ examples/
 
-      - name: Type check with mypy (advisory, whole package)
+      # Type-check once, on the toolchain mypy targets (python_version 3.12 in
+      # pyproject). Older legs install older numpy stubs that disagree on
+      # array shape typing; runtime differences are caught by the tests,
+      # which run on every leg.
+      - name: Type check with mypy (whole package, blocking)
+        if: matrix.python-version == '3.12'
         run: mypy src/quantlite/ --ignore-missing-imports
-        continue-on-error: true
-
-      # Blocking for modules that already pass. Grow this list every
-      # release until it is the whole package, then drop the advisory run.
-      - name: Type check with mypy (blocking allowlist)
-        run: >
-          mypy --ignore-missing-imports --follow-imports=silent
-          src/quantlite/volatility
-          src/quantlite/crypto/funding.py
-          src/quantlite/data/funding.py
-          src/quantlite/viz/funding.py
-          src/quantlite/core/types.py
-          src/quantlite/risk/gaussian.py
-          src/quantlite/viz/gaussian.py
-          src/quantlite/honesty.py
-          src/quantlite/datasets
-          src/quantlite/_doctor.py
-          src/quantlite/accessor.py
 
       - name: Run tests with coverage
         # Floor set from the first measured run (82% on 2026-09-05); raise it

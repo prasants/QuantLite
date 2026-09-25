@@ -28,6 +28,6 @@ ql.tearsheet(result)
 
 ## Quick Links
 
-- [Getting Started](getting-started.md) — install and run your first analysis
-- [Quickstart](quickstart.md) — 10-minute tour of the key modules
-- [API Reference](api.md) — every public function documented
+- [Getting Started](getting-started.md): install and run your first analysis
+- [Quickstart](quickstart.md): 10-minute tour of the key modules
+- [API Reference](api.md): every public function documented

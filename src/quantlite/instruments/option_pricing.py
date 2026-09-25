@@ -32,7 +32,7 @@ def black_scholes_call(S: float, K: float, T: float, r: float, sigma: float) -> 
         return max(S - K, 0.0)
     d1 = (math.log(S / K) + (r + 0.5 * sigma**2) * T) / (sigma * math.sqrt(T))
     d2 = d1 - sigma * math.sqrt(T)
-    return S * norm.cdf(d1) - K * math.exp(-r * T) * norm.cdf(d2)
+    return float(S * norm.cdf(d1) - K * math.exp(-r * T) * norm.cdf(d2))
 
 
 def black_scholes_put(S: float, K: float, T: float, r: float, sigma: float) -> float:
@@ -52,7 +52,7 @@ def black_scholes_put(S: float, K: float, T: float, r: float, sigma: float) -> f
         return max(K - S, 0.0)
     d1 = (math.log(S / K) + (r + 0.5 * sigma**2) * T) / (sigma * math.sqrt(T))
     d2 = d1 - sigma * math.sqrt(T)
-    return K * math.exp(-r * T) * norm.cdf(-d2) - S * norm.cdf(-d1)
+    return float(K * math.exp(-r * T) * norm.cdf(-d2) - S * norm.cdf(-d1))
 
 
 def black_scholes_greeks(

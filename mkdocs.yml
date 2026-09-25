@@ -69,6 +69,7 @@ nav:
     - Fat-Tailed Distributions: data.md
     - Extreme Value Theory: simulation_evt.md
     - Volatility: volatility.md
+    - Dynamic Correlation: dcc.md
     - Copulas: copulas.md
     - Regime Detection: regimes.md
   - Portfolio:
@@ -83,13 +84,16 @@ nav:
     - Walk-Forward Optimisation: walkforward.md
   - Taleb Stack:
     - Ergodicity Economics: ergodicity.md
+    - The Ruin Calculator: ruin.md
     - Antifragility: antifragility.md
     - Scenario Analysis: scenarios.md
+    - Historical Crises: historical_scenarios.md
   - Honest Backtesting:
     - Strategy Forensics: forensics.md
     - Overfitting Detection: overfitting.md
     - Resampled Backtesting: resampling.md
     - The Honesty Check: honesty_check.md
+    - Reference Results: reference.md
     - The QuantLite Score: score.md
     - The Firewall: firewall.md
     - Continuous Monitoring: monitoring.md
@@ -126,7 +130,6 @@ nav:
     - What-If Analysis: whatif_analysis.md
   - Visualisation:
     - Matplotlib Charts: visualisation.md
-    - Interactive Plotly: interactive_viz.md
   - Benchmarks:
     - Overview: benchmarks.md
     - Tail Event Analysis: tail_event_analysis.md

@@ -28,52 +28,30 @@ OUT.mkdir(parents=True, exist_ok=True)
 # ---------------------------------------------------------------------------
 # Chart 1: Deflated Sharpe Ratio vs number of trials
 # ---------------------------------------------------------------------------
-# Use a modest Sharpe with few observations so DSR actually varies.
+# Sharpe ratios are quoted annualised; the forensics functions take them
+# per period, so divide by the square root of periods per year.
+FREQ = 252
+N_OBS = 2 * FREQ  # two years of daily returns
 trials = [1, 5, 10, 25, 50, 100, 200]
-observed_sharpes = [0.5, 0.8, 1.0]
-n_obs = 30
+annual_sharpes = [1.0, 1.5, 2.0]
 colours = [FEW_PALETTE["primary"], FEW_PALETTE["secondary"], FEW_PALETTE["positive"]]
 
 fig, ax = plt.subplots(figsize=(10, 5))
-bar_width = 0.25
-x = np.arange(len(trials))
+for annual, colour in zip(annual_sharpes, colours):
+    per_period = annual / np.sqrt(FREQ)
+    dsr_vals = [deflated_sharpe_ratio(per_period, t, N_OBS) for t in trials]
+    ax.plot(trials, dsr_vals, color=colour, linewidth=2, marker="o", markersize=4)
+    direct_label(ax, trials[-1], dsr_vals[-1], f"  Sharpe {annual:.1f}", colour=colour, fontsize=9)
 
-for j, obs_sr in enumerate(observed_sharpes):
-    dsr_vals = [deflated_sharpe_ratio(obs_sr, t, n_obs) for t in trials]
-    offset = (j - 1) * bar_width
-    bars = ax.bar(x + offset, dsr_vals, bar_width, color=colours[j], label=None)
-    # Direct label the series name on the last bar
-    direct_label(
-        ax,
-        x[-1] + offset + 0.05,
-        dsr_vals[-1],
-        f"SR = {obs_sr}",
-        colour=colours[j],
-        ha="left",
-        va="center",
-        fontsize=9,
-    )
-
-ax.set_xticks(x)
+ax.set_xscale("log")
+ax.set_xticks(trials)
 ax.set_xticklabels([str(t) for t in trials])
-ax.set_xlabel("Number of strategies tested")
-ax.set_ylabel("Probability Sharpe is genuine")
-ax.set_title("The More You Try, the Less You Should Believe")
-
-# 95% confidence threshold
-ax.axhline(y=0.95, color=FEW_PALETTE["negative"], linewidth=1.2, linestyle="--")
-ax.annotate(
-    "95% confidence",
-    xy=(0.3, 0.96),
-    fontsize=9,
-    color=FEW_PALETTE["negative"],
-    ha="left",
-    va="bottom",
-    bbox={"boxstyle": "round,pad=0.2", "fc": "white", "ec": "none", "alpha": 0.9},
-)
-
-ax.set_ylim(0, 1.1)
-ax.set_xlim(-0.5, len(trials) - 0.2)
+ax.set_xlabel("Number of strategies tried (two years of daily returns each)")
+ax.set_ylabel("Probability the Sharpe is genuine")
+ax.set_title("The more you try, the less you should believe", loc="left")
+ax.axhline(y=0.95, color=FEW_PALETTE["grey_mid"], linewidth=1.0, linestyle="--")
+direct_label(ax, trials[-1], 0.96, "95% confidence", colour=FEW_PALETTE["grey_mid"], fontsize=9, ha="right", va="bottom")
+ax.set_ylim(0, 1.05)
 fig.savefig(OUT / "deflated_sharpe.png", dpi=150, bbox_inches="tight")
 plt.close(fig)
 print(f"Saved {OUT / 'deflated_sharpe.png'}")
@@ -81,49 +59,21 @@ print(f"Saved {OUT / 'deflated_sharpe.png'}")
 # ---------------------------------------------------------------------------
 # Chart 2: Minimum Track Record Length
 # ---------------------------------------------------------------------------
-sharpe_range = np.linspace(0.3, 3.0, 50)
-min_years = [min_track_record_length(s) / 252 for s in sharpe_range]
-
+sharpe_range = np.linspace(0.5, 3.0, 60)
 fig, ax = plt.subplots(figsize=(10, 5))
-ax.plot(sharpe_range, min_years, color=FEW_PALETTE["primary"], linewidth=2)
-ax.fill_between(
-    sharpe_range,
-    0,
-    min_years,
-    color=FEW_PALETTE["negative"],
-    alpha=0.12,
-    label="Insufficient data",
-)
+for freq, label, colour in ((252, "daily data", FEW_PALETTE["primary"]),
+                            (12, "monthly data", FEW_PALETTE["secondary"])):
+    years = [min_track_record_length(s / np.sqrt(freq)) / freq for s in sharpe_range]
+    ax.plot(sharpe_range, years, color=colour, linewidth=2)
+    direct_label(ax, sharpe_range[-1], years[-1], f"  {label}", colour=colour, fontsize=10)
 
-# Label the shaded region with white bbox
-ax.text(
-    1.5,
-    max(min_years) * 0.25,
-    "Insufficient data",
-    fontsize=11,
-    color=FEW_PALETTE["negative"],
-    alpha=0.8,
-    style="italic",
-    bbox={"boxstyle": "round,pad=0.3", "fc": "white", "ec": "none", "alpha": 0.8},
-)
-
-# Direct label on the curve
-mid_idx = 20
-direct_label(
-    ax,
-    sharpe_range[mid_idx],
-    min_years[mid_idx] + max(min_years) * 0.05,
-    "Minimum track record",
-    colour=FEW_PALETTE["primary"],
-    ha="left",
-    fontsize=10,
-)
-
-ax.set_xlabel("Observed Sharpe Ratio")
-ax.set_ylabel("Minimum track record (years)")
-ax.set_title("Minimum Track Record Length to Trust a Sharpe Ratio")
-ax.set_xlim(0.3, 3.0)
-ax.set_ylim(0, max(min_years) * 1.1)
+ax.set_yscale("log")
+ax.set_yticks([0.5, 1, 2, 5, 10, 20])
+ax.set_yticklabels(["0.5", "1", "2", "5", "10", "20"])
+ax.set_xlabel("Observed Sharpe ratio, annualised")
+ax.set_ylabel("Years of track record needed (95%)")
+ax.set_title("How long before a Sharpe ratio can be trusted", loc="left")
+ax.set_xlim(0.5, 3.45)
 fig.savefig(OUT / "min_track_record.png", dpi=150, bbox_inches="tight")
 plt.close(fig)
 print(f"Saved {OUT / 'min_track_record.png'}")

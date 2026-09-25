@@ -5,6 +5,8 @@ Muted palette, maximum data-ink ratio, direct labels, no chartjunk.
 
 from __future__ import annotations
 
+from typing import Any
+
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.axes import Axes
@@ -95,13 +97,13 @@ def plot_var_accuracy(
     _apply_theme(ax)
 
     # Collect all violation rates across datasets
-    all_methods = {}  # type: Dict[str, List[float]]
+    all_methods: dict[str, list[float]] = {}
     for r in results:
         for method, rate in r.var_violations.items():
             all_methods.setdefault(method, []).append(rate)
 
     methods = list(all_methods.keys())
-    avg_rates = [np.mean(v) for v in all_methods.values()]
+    avg_rates = [float(np.mean(v)) for v in all_methods.values()]
 
     colours = []
     for rate in avg_rates:
@@ -153,7 +155,7 @@ def plot_method_comparison(
     _apply_theme(ax)
 
     # Get portfolio-level results
-    sharpe_data = {}  # type: Dict[str, float]
+    sharpe_data: dict[str, float] = {}
     for r in results:
         for method, sr in r.sharpe_ratios.items():
             sharpe_data[method] = sr
@@ -233,10 +235,12 @@ def plot_risk_estimate_scatter(
 
     # De-duplicate legend
     handles, labels = ax.get_legend_handles_labels()
-    seen = set()
-    unique = [(h, lab) for h, lab in zip(handles, labels) if lab not in seen and not seen.add(lab)]
-    if unique:
-        ax.legend(*zip(*unique), frameon=False, fontsize=8, loc="upper left")
+    first_handle: dict[str, Any] = {}
+    for h, lab in zip(handles, labels):
+        first_handle.setdefault(lab, h)
+    if first_handle:
+        ax.legend(list(first_handle.values()), list(first_handle.keys()),
+                  frameon=False, fontsize=8, loc="upper left")
 
     fig.tight_layout()
     return fig
@@ -424,7 +428,7 @@ def plot_scaling(
     _apply_theme(ax)
 
     # Group by operation
-    ops = {}  # type: Dict[str, Tuple[List[int], List[float]]]
+    ops: dict[str, tuple[list[int], list[float]]] = {}
     for r in results:
         ops.setdefault(r.operation, ([], []))
         ops[r.operation][0].append(r.data_size)
@@ -483,12 +487,15 @@ def plot_speed_comparison(
     ax.barh(y - h / 2, ql_times, h, color=PRIMARY, label="QuantLite", edgecolor="none")
     ax.barh(y + h / 2, bl_times, h, color=SECONDARY, label="Baseline", edgecolor="none")
 
-    # Speedup labels
+    # Speedup labels, offset in proportion to the data so they stay inside
+    # the axes whether the bars are microseconds or seconds long.
+    x_max = max(ql_times + bl_times) if filtered else 1.0
     for i, r in enumerate(filtered):
         factor = r.speedup
-        x_pos = max(ql_times[i], bl_times[i]) + 0.5
+        x_pos = max(ql_times[i], bl_times[i]) + 0.02 * x_max
         ax.text(x_pos, i, f"{factor:.1f}x",
                 va="center", fontsize=9, color=TEXT_GREY, fontweight="bold")
+    ax.set_xlim(0, x_max * 1.15)
 
     ax.set_yticks(y)
     ax.set_yticklabels(ops, fontsize=9)
@@ -526,17 +533,17 @@ def plot_benchmark_summary(
     """
     fig, axes = plt.subplots(2, 2, figsize=figsize, dpi=150)
 
-    # (1) VaR accuracy — top left
+    # (1) VaR accuracy: top left
     ax = axes[0, 0]
     _apply_theme(ax)
-    all_methods = {}  # type: Dict[str, List[float]]
+    all_methods: dict[str, list[float]] = {}
     for r in comparison_results:
         for method, rate in r.var_violations.items():
             all_methods.setdefault(method, []).append(rate)
 
     if all_methods:
         methods = list(all_methods.keys())
-        avg_rates = [np.mean(v) for v in all_methods.values()]
+        avg_rates = [float(np.mean(v)) for v in all_methods.values()]
         short_names = [m.split("(")[0].strip()[:20] for m in methods]
         colours = [POSITIVE if abs(r - alpha) < alpha * 0.3 else NEGATIVE
                    for r in avg_rates]
@@ -546,10 +553,10 @@ def plot_benchmark_summary(
         ax.set_xticklabels(short_names, rotation=30, ha="right", fontsize=7)
     ax.set_title("VaR Accuracy", fontsize=10, color=TEXT_GREY, fontweight="bold")
 
-    # (2) Sharpe comparison — top right
+    # (2) Sharpe comparison: top right
     ax = axes[0, 1]
     _apply_theme(ax)
-    sharpe_data = {}  # type: Dict[str, float]
+    sharpe_data: dict[str, float] = {}
     for r in comparison_results:
         for m, s in r.sharpe_ratios.items():
             sharpe_data[m] = s
@@ -563,7 +570,7 @@ def plot_benchmark_summary(
         ax.set_xticklabels(short_names, rotation=30, ha="right", fontsize=7)
     ax.set_title("Sharpe Ratios", fontsize=10, color=TEXT_GREY, fontweight="bold")
 
-    # (3) Crisis performance — bottom left
+    # (3) Crisis performance: bottom left
     ax = axes[1, 0]
     _apply_theme(ax)
     if crisis_results:
@@ -588,7 +595,7 @@ def plot_benchmark_summary(
         ax.set_xticklabels(names, fontsize=7)
     ax.set_title("Crisis VaR Violations", fontsize=10, color=TEXT_GREY, fontweight="bold")
 
-    # (4) Speed — bottom right
+    # (4) Speed: bottom right
     ax = axes[1, 1]
     _apply_theme(ax)
     filtered = [r for r in speed_results if r.data_size == 10_000]

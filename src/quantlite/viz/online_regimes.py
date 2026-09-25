@@ -22,9 +22,9 @@ __all__ = [
 ]
 
 _REGIME_COLOURS = {
-    0: FEW_PALETTE["primary"],    # Calm — muted blue
-    1: FEW_PALETTE["secondary"],  # Transitional — muted orange
-    2: FEW_PALETTE["negative"],   # Crisis — muted red
+    0: FEW_PALETTE["primary"],    # Calm: muted blue
+    1: FEW_PALETTE["secondary"],  # Transitional: muted orange
+    2: FEW_PALETTE["negative"],   # Crisis: muted red
 }
 
 _REGIME_LABELS = {
@@ -69,7 +69,7 @@ def plot_regime_evolution(
     # Place direct labels at end of series, staggered vertically
     end_vals = [(regime_probs[-1, i], i) for i in range(regime_probs.shape[1])]
     end_vals.sort(key=lambda x: x[0], reverse=True)
-    y_positions = []
+    y_positions: list[float] = []
     min_gap = 0.08
     for val, i in end_vals:
         y = val
@@ -139,7 +139,7 @@ def plot_regime_transition_live(
     ax.set_ylabel("Return")
     ax.set_title("Returns with Online Regime Change Points")
 
-    # Direct labels — find the longest run of each regime and label there
+    # Direct labels: find the longest run of each regime and label there
     unique_regimes = sorted(set(int(r) for r in regimes))
     best_runs: dict[int, tuple[int, int]] = {}  # regime -> (start, length)
     i = 0

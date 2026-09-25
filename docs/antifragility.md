@@ -30,7 +30,7 @@ print(f"Antifragility score: {score:.4f}")  # Positive = antifragile
 |------|------|-------------|
 | `returns` | array-like | Simple period returns |
 
-**Returns:** `float` — Score > 0 indicates antifragility, < 0 indicates fragility, near 0 indicates robustness.
+**Returns:** `float`. Score > 0 indicates antifragility, < 0 indicates fragility, near 0 indicates robustness.
 
 **Interpretation guide:**
 
@@ -66,22 +66,19 @@ print(f"Convexity score: {score:.4f}")  # Should be close to 2.0
 | `returns` | array-like | Observed returns (dependent variable) |
 | `shocks` | array-like | Shock magnitudes (independent variable) |
 
-**Returns:** `float` — Second-order polynomial coefficient. Positive = convex, negative = concave.
+**Returns:** `float`. Second-order polynomial coefficient. Positive = convex, negative = concave.
 
 ---
 
 ### `fourth_quadrant(returns)`
 
-Detect if returns fall in Taleb's Fourth Quadrant, where fat tails meet complex payoffs, making statistical models dangerous and unreliable.
+Check returns for the fat tails of Taleb's Fourth Quadrant, where fat tails meet complex payoffs and statistical models fail. A return series can show the first half: excess kurtosis, and how much larger the tails' moves are than the body's. It cannot show the second, how complex the payoff is, which depends on the exposure behind the returns: options, leverage, other nonlinear positions. The explanation says both.
 
 ```python
 from quantlite.antifragile import fourth_quadrant
 
 result = fourth_quadrant(returns)
-print(f"Excess kurtosis: {result['kurtosis']:.2f}")
-print(f"Fat-tailed: {result['fat_tailed']}")
-print(f"Fourth Quadrant: {result['fourth_quadrant']}")
-print(result['warning'])
+print(result.explain())
 ```
 
 **Parameters:**
@@ -96,9 +93,12 @@ print(result['warning'])
 |-----|------|-------------|
 | `kurtosis` | float | Excess kurtosis (normal = 0) |
 | `fat_tailed` | bool | True if excess kurtosis > 1 |
-| `payoff_nonlinearity` | float | Ratio of tail impact to body impact |
-| `fourth_quadrant` | bool | True if fat-tailed AND nonlinear payoff |
-| `warning` | str | Human-readable advisory |
+| `payoff_nonlinearity` | float | The outer tenths' mean absolute move, both tails summed, over the middle's; despite its name, a tail measure |
+| `normal_benchmark` | float | That ratio for normal returns, about 6.3 |
+| `fourth_quadrant` | bool | True if fat-tailed and the ratio exceeds its normal value |
+| `warning` | str | The explanation, also given by `result.explain()` |
+
+**Changed in 1.12.** The flag used to require the ratio to exceed 2, which normal returns exceed threefold, so it tested kurtosis alone. It now compares the ratio with its value for normal returns.
 
 ![Taleb's Four Quadrants](images/fourth_quadrant_map.png)
 
@@ -126,8 +126,8 @@ print(f"Upside capture (top 10%): {result['upside_capture']:.4f}")
 
 | Name | Type | Default | Description |
 |------|------|---------|-------------|
-| `conservative_returns` | array-like | — | Returns from the conservative leg |
-| `aggressive_returns` | array-like | — | Returns from the aggressive leg |
+| `conservative_returns` | array-like | required | Returns from the conservative leg |
+| `aggressive_returns` | array-like | required | Returns from the aggressive leg |
 | `conservative_pct` | float | 0.9 | Fraction allocated to conservative leg |
 
 **Returns:** `dict` with keys:
@@ -147,29 +147,32 @@ print(f"Upside capture (top 10%): {result['upside_capture']:.4f}")
 
 ### `lindy_estimate(age, confidence=0.95)`
 
-Estimate remaining life expectancy using the Lindy effect. For non-perishable entities (ideas, technologies, institutions), expected remaining lifespan is proportional to current age.
+Estimate remaining life by the Lindy effect. For non-perishable things (ideas, technologies, institutions), the longer something has lasted, the longer it can be expected to last. The model is a Pareto survival curve with alpha 1: having lasted `age`, the chance of lasting another `t` is `age / (age + t)`.
 
 ```python
 from quantlite.antifragile import lindy_estimate
 
-# Bitcoin: ~15 years old
-btc = lindy_estimate(age=15)
-print(f"Expected remaining life: {btc['expected_remaining']:.0f} years")
-print(f"Total expected life: {btc['total_expected']:.0f} years")
-
-# US Dollar: ~230 years old
-usd = lindy_estimate(age=230)
-print(f"USD expected remaining: {usd['expected_remaining']:.0f} years")
+print(lindy_estimate(age=15).explain())
 ```
+
+> Having lasted 15, it has even odds of lasting another 15. With 95%
+> confidence it lasts at least another 0.789, and with 95% confidence it
+> is gone within another 285. Under this model the mean remaining life is
+> infinite: a few survivors last almost forever.
+
+The honest summary of the Lindy effect is the median, not the mean, and
+the range is enormous.
 
 **Parameters:**
 
 | Name | Type | Default | Description |
 |------|------|---------|-------------|
-| `age` | float | — | Current age of the entity (any consistent unit) |
+| `age` | float | required | Current age of the entity (any consistent unit) |
 | `confidence` | float | 0.95 | Confidence level for the survival bound |
 
-**Returns:** `dict` with keys `age`, `expected_remaining`, `lower_bound`, `total_expected`.
+**Returns:** a dict, which also explains itself, with keys `age`, `median_remaining`, `expected_remaining` (equal to the median, kept for compatibility; the mean is infinite), `lower_bound`, `upper_bound`, `total_expected` (age plus the median) and `confidence`.
+
+**Changed in 1.12.** `lower_bound` used to hold `age * c / (1 - c)`, which is the upper bound: for 15 years at 95%, 285 more, a span the model gives a 5% chance of surviving. It is now the true lower bound, and the old value is `upper_bound`.
 
 ---
 

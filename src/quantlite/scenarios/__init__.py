@@ -1,22 +1,45 @@
 """Composable scenario engine for stress testing and fragility analysis.
 
-Build custom crisis scenarios or use pre-built ones, then stress-test
-portfolios to understand fragility before it finds you.
+Two kinds of scenario live here. Hypothetical ones you write by hand
+with :class:`Scenario` and apply with :func:`stress_test`. Historical
+ones are real crises with exact dates, replayed on your own returns
+with :func:`replay` and :func:`replay_all`; see
+:mod:`quantlite.scenarios.historical`.
 """
 
 from __future__ import annotations
 
+import warnings
 from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike
 
+from ..core.types import ResultDict
+from .historical import (
+    HISTORICAL_SCENARIOS,
+    HistoricalScenario,
+    ReplaySummary,
+    ScenarioReplay,
+    historical_scenarios,
+    replay,
+    replay_all,
+)
+
 __all__ = [
+    "StressTestResult",
     "Scenario",
     "SCENARIO_LIBRARY",
     "stress_test",
     "fragility_heatmap",
     "shock_propagation",
+    "HISTORICAL_SCENARIOS",
+    "HistoricalScenario",
+    "ReplaySummary",
+    "ScenarioReplay",
+    "historical_scenarios",
+    "replay",
+    "replay_all",
 ]
 
 
@@ -114,11 +137,32 @@ def _build_library() -> dict[str, Scenario]:
 SCENARIO_LIBRARY: dict[str, Scenario] = _build_library()
 
 
+class StressTestResult(ResultDict):
+    """The result of :func:`stress_test`, which explains itself."""
+
+    def summary(self) -> str:
+        impact = self["portfolio_impact"]
+        text = f"Under '{self['scenario_name']}', this portfolio moves {impact:+.1%}"
+        text += "." if self["survival"] else ", and does not survive."
+        impacts = self["asset_impacts"]
+        if impacts and self["worst_asset"] is not None and impacts[self["worst_asset"]] < 0:
+            worst = self["worst_asset"]
+            text += f" The largest contribution is {worst}'s, {impacts[worst]:+.1%} of the portfolio."
+        unshocked = self.get("unshocked", [])
+        if unshocked:
+            text += (
+                f" The scenario does not name {', '.join(unshocked)}, so "
+                f"{'it is' if len(unshocked) == 1 else 'they are'} assumed unchanged; check the "
+                "names match (SPY is not SPX)."
+            )
+        return text
+
+
 def stress_test(
     weights: dict[str, float],
     scenario: Scenario,
     returns: dict[str, ArrayLike] | None = None,
-) -> dict[str, Any]:
+) -> StressTestResult:
     """Apply a scenario to a portfolio and return impact metrics.
 
     Parameters
@@ -128,30 +172,32 @@ def stress_test(
     scenario : Scenario
         The crisis scenario to apply.
     returns : dict of array-like, optional
-        Historical returns per asset. Used for volatility scaling
-        if provided.
+        Ignored, and deprecated. Earlier versions scaled each shock up by
+        the asset's volatility, up to 1.5 times, which turned a specified
+        -40% into as much as -60%. A shock is now the move you specify.
+        To see what a real crisis did to assets you hold, use
+        :func:`replay`.
 
     Returns
     -------
-    dict
-        Keys: 'scenario_name', 'portfolio_impact' (weighted shock),
-        'asset_impacts' (per-asset), 'worst_asset', 'best_asset',
-        'survival' (bool: whether portfolio survives with > 0 value).
+    StressTestResult
+        A dict, which also explains itself, with keys 'scenario_name',
+        'portfolio_impact' (weighted shock), 'asset_impacts' (per-asset),
+        'worst_asset', 'best_asset', 'survival' (bool: whether portfolio
+        survives with > 0 value) and 'unshocked' (holdings the scenario
+        does not name, assumed unchanged).
     """
+    if returns is not None:
+        warnings.warn(
+            "stress_test no longer scales shocks by volatility, so `returns` is ignored and "
+            "will be removed. A shock is the move you specify; to replay a real crisis on "
+            "your own data, use quantlite.scenarios.replay.",
+            FutureWarning,
+            stacklevel=2,
+        )
     asset_impacts: dict[str, float] = {}
     for asset, weight in weights.items():
-        shock_mag = scenario.shocks.get(asset, 0.0)
-
-        # If we have historical returns, scale by relative volatility
-        if returns is not None and asset in returns:
-            hist = np.asarray(returns[asset], dtype=float).ravel()
-            vol = np.std(hist)
-            if vol > 0:
-                # Amplify shock for high-vol assets
-                vol_scale = min(vol / 0.01, 3.0)  # cap at 3x
-                shock_mag = shock_mag * max(1.0, vol_scale * 0.5)
-
-        asset_impacts[asset] = weight * shock_mag
+        asset_impacts[asset] = weight * scenario.shocks.get(asset, 0.0)
 
     portfolio_impact = sum(asset_impacts.values())
 
@@ -165,14 +211,15 @@ def stress_test(
 
     survival = (1.0 + portfolio_impact) > 0
 
-    return {
-        "scenario_name": scenario.name,
-        "portfolio_impact": portfolio_impact,
-        "asset_impacts": asset_impacts,
-        "worst_asset": worst_asset,
-        "best_asset": best_asset,
-        "survival": survival,
-    }
+    return StressTestResult(
+        scenario_name=scenario.name,
+        portfolio_impact=portfolio_impact,
+        asset_impacts=asset_impacts,
+        worst_asset=worst_asset,
+        best_asset=best_asset,
+        survival=survival,
+        unshocked=[a for a, w in weights.items() if a not in scenario.shocks and w != 0],
+    )
 
 
 def fragility_heatmap(
@@ -192,16 +239,22 @@ def fragility_heatmap(
     scenarios : list of Scenario
         Scenarios to test against.
     returns : dict of array-like, optional
-        Historical returns per asset.
+        Ignored, and deprecated; see :func:`stress_test`.
 
     Returns
     -------
     dict
         Nested dict: scenario_name -> asset -> impact value.
     """
+    if returns is not None:
+        warnings.warn(
+            "fragility_heatmap ignores `returns`, which will be removed; see stress_test.",
+            FutureWarning,
+            stacklevel=2,
+        )
     heatmap: dict[str, dict[str, float]] = {}
     for scenario in scenarios:
-        result = stress_test(weights, scenario, returns)
+        result = stress_test(weights, scenario)
         heatmap[scenario.name] = result["asset_impacts"]
     return heatmap
 

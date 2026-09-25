@@ -81,6 +81,7 @@ class HonestyReport(Explainable):
     pbo_combinations: int
     verdict: str
     notes: tuple[str, ...]
+    luck_basis: str = "theory"
 
     def __repr__(self) -> str:
         return (
@@ -103,10 +104,15 @@ class HonestyReport(Explainable):
             ),
         ]
         if self.n_trials > 1:
+            basis = (
+                "given how widely your trials' Sharpe ratios spread"
+                if self.luck_basis == "trials"
+                else "if none of them had any skill"
+            )
             parts.append(
                 f"Across {self.n_trials} trials, luck alone would put the best Sharpe "
-                f"near {self.luck_sharpe:.2f}; the probability yours is genuine after "
-                f"that deflation is {self.dsr:.0%}."
+                f"near {self.luck_sharpe:.2f} {basis}; the probability yours is genuine "
+                f"after that deflation is {self.dsr:.0%}."
             )
         if math.isinf(self.min_track_record_years):
             parts.append(
@@ -285,10 +291,34 @@ def honesty_check(
             )
         n_trials = int(matrix.shape[0])
 
+    # With the trials in hand, the luck benchmark uses how widely their
+    # Sharpe ratios actually spread, as Bailey and Lopez de Prado (2014)
+    # prescribe; without them, the spread expected of no-skill trials.
+    sharpe_variance: float | None = None
+    luck_basis = "theory"
+    if matrix is not None:
+        stds = matrix.std(axis=1, ddof=1)
+        # Range is exact where a floating-point std of identical values is
+        # rounding residue, not zero.
+        flat = np.flatnonzero(np.ptp(matrix, axis=1) == 0.0)
+        if flat.size:
+            raise ValueError(
+                f"trial {int(flat[0])} has constant returns, so its Sharpe ratio is undefined; "
+                "remove it or give it its real return series."
+            )
+        trial_sharpes = matrix.mean(axis=1) / stds
+        sharpe_variance = float(np.var(trial_sharpes, ddof=1))
+        luck_basis = "trials"
+        if sharpe_variance == 0.0:
+            notes.append(
+                "The trials' Sharpe ratios are identical, so choosing among them added no "
+                "luck and the deflated probability equals the undeflated one."
+            )
+
     if n_trials > 1:
-        luck_pp = expected_max_sharpe(n_trials, n, skewness, kurtosis)
+        luck_pp = expected_max_sharpe(n_trials, n, skewness, kurtosis, sharpe_variance)
         luck = luck_pp * math.sqrt(freq)
-        dsr = deflated_sharpe_ratio(sharpe_pp, n_trials, n, skewness, kurtosis)
+        dsr = deflated_sharpe_ratio(sharpe_pp, n_trials, n, skewness, kurtosis, sharpe_variance)
     else:
         luck = math.nan
         dsr = psr
@@ -378,4 +408,5 @@ def honesty_check(
         pbo_combinations=pbo_combinations,
         verdict=verdict,
         notes=tuple(notes),
+        luck_basis=luck_basis,
     )

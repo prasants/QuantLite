@@ -94,7 +94,12 @@ class TestStressTest:
         result = stress_test({"A": 1.0}, Scenario("x").shock("A", -0.1))
         expected = {"scenario_name", "portfolio_impact", "asset_impacts",
                     "worst_asset", "best_asset", "survival"}
-        assert set(result.keys()) == expected
+        assert expected <= set(result.keys())
+
+    def test_unnamed_holdings_are_flagged(self):
+        result = stress_test({"SPY": 0.6, "BTC": 0.4}, SCENARIO_LIBRARY["2020 COVID"])
+        assert result["unshocked"] == ["SPY"]
+        assert "does not name SPY" in result.explain()
 
 
 class TestFragilityHeatmap:

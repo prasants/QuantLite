@@ -10,11 +10,11 @@ on identical datasets.
 
 Three benchmark categories are provided:
 
-1. **Head-to-Head Comparisons** — VaR accuracy, portfolio Sharpe ratios, and
+1. **Head-to-Head Comparisons**: VaR accuracy, portfolio Sharpe ratios, and
    risk estimation scatter plots across simulated datasets.
-2. **Tail Event Backtesting** — How well each method predicted risk during
+2. **Tail Event Backtesting**: How well each method predicted risk during
    major crises (GFC 2008, COVID 2020, etc.).
-3. **Speed Benchmarks** — Computation time across data sizes from 100 to
+3. **Speed Benchmarks**: Computation time across data sizes from 100 to
    100K observations.
 
 ## How to Run
@@ -61,7 +61,7 @@ All comparisons use simulated data with controlled statistical properties:
   with slight positive drift.
 - **Multi-asset portfolio**: Correlated equity/bond/gold/crypto returns with
   realistic correlation structure.
-- **Emerging market returns**: Student-t(3) — heavier tails, higher volatility.
+- **Emerging market returns**: Student-t(3): heavier tails, higher volatility.
 
 ### Baseline Methods
 
@@ -123,7 +123,7 @@ report = ql.benchmark.run_benchmarks(seed=42)
 
 # Print summary
 for row in report.summary:
-    print("{category}: {method} — {metric}={value:.4f}".format(**row))
+    print("{category}: {method}, {metric}={value:.4f}".format(**row))
 
 # Generate the summary dashboard
 fig = plot_benchmark_summary(

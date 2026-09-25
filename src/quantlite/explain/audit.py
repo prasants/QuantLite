@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 import pandas as pd
@@ -67,7 +67,7 @@ class AuditTrail:
 
     def __init__(self, name: str = "Portfolio") -> None:
         self.name = name
-        self.entries = []  # type: List[AuditEntry]
+        self.entries: list[AuditEntry] = []
 
     def log(
         self,
@@ -94,7 +94,7 @@ class AuditTrail:
             The created ``AuditEntry``.
         """
         # Build input summary
-        input_summary = {}  # type: Dict[str, Any]
+        input_summary: dict[str, Any] = {}
         if returns_df is not None:
             input_summary = {
                 "n_assets": len(returns_df.columns),
@@ -118,7 +118,7 @@ class AuditTrail:
             rationale = _auto_rationale(method, weights, input_summary, constraints)
 
         entry = AuditEntry(
-            timestamp=datetime.utcnow().isoformat(timespec="seconds") + "Z",
+            timestamp=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             method=method,
             input_summary=input_summary,
             constraints=constraints or {},
@@ -155,7 +155,7 @@ class AuditTrail:
         lines = [f"# Audit Trail: {self.name}\n"]
 
         for i, entry in enumerate(self.entries, 1):
-            lines.append(f"## Decision {i} — {entry.timestamp}\n")
+            lines.append(f"## Decision {i}: {entry.timestamp}\n")
             lines.append(f"**Method:** {entry.method}\n")
 
             if entry.input_summary:

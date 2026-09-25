@@ -11,6 +11,8 @@ from __future__ import annotations
 import numpy as np
 from scipy import stats
 
+from ..core.types import ResultDict
+
 __all__ = [
     "evt_tail_simulation",
     "parametric_tail_simulation",
@@ -240,12 +242,26 @@ def historical_bootstrap_evt(
     return result
 
 
+class ScenarioFan(ResultDict):
+    """The result of :func:`scenario_fan`, which explains itself."""
+
+    def summary(self) -> str:
+        parts = []
+        for h in self["horizons"]:
+            f = self["fans"][h]
+            parts.append(
+                f"over {h} periods, a median of {f['50']:+.1%}, with 90% of scenarios between "
+                f"{f['5']:+.1%} and {f['95']:+.1%}"
+            )
+        return "Cumulative returns from the fat-tailed simulation: " + "; ".join(parts) + "."
+
+
 def scenario_fan(
     returns: np.ndarray | list[float],
     horizons: list[int] | np.ndarray,
     n_scenarios: int = 5000,
     seed: int = 42,
-) -> dict[str, np.ndarray | dict[int, dict[str, float]]]:
+) -> ScenarioFan:
     """Project return distributions at multiple horizons.
 
     For each horizon, simulates cumulative returns by drawing daily
@@ -296,9 +312,9 @@ def scenario_fan(
             fan[str(p)] = float(np.percentile(cum_returns, p))
         fans[h] = fan
 
-    return {
-        "horizons": horizons_list,
-        "percentiles": percentile_levels,
-        "fans": fans,
-        "scenarios": scenarios,
-    }
+    return ScenarioFan(
+        horizons=horizons_list,
+        percentiles=percentile_levels,
+        fans=fans,
+        scenarios=scenarios,
+    )

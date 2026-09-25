@@ -62,7 +62,7 @@ def plot_live_feed(
     ax.set_ylabel("Price ($)")
     ax.set_title(f"{symbol} Live Feed")
 
-    # Direct labels — offset vertically to avoid overlap
+    # Direct labels: offset vertically to avoid overlap
     price_range = prices.max() - prices.min()
     label_offset = price_range * 0.04
     direct_label(

@@ -68,7 +68,7 @@ def student_t_process(
     # Scale so that the variance equals sigma^2
     scale = sigma * np.sqrt((nu - 2) / nu)
     raw = rng.standard_t(df=nu, size=n_steps)
-    return mu + scale * raw
+    return np.asarray(mu + scale * raw)
 
 
 def levy_stable_process(

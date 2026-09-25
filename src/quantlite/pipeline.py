@@ -22,6 +22,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from .core.types import ResultDict
+
 __all__ = [
     "fetch",
     "detect_regimes",
@@ -63,6 +65,8 @@ def fetch(
         tickers = [tickers]
 
     result = _data_fetch(tickers, source=source, period=period, **kwargs)
+    if not isinstance(result, dict):
+        raise TypeError("data.fetch returned a single frame for a list of tickers.")
 
     # result is a dict of {ticker: DataFrame}
     close_frames = {}
@@ -74,23 +78,38 @@ def fetch(
         else:
             series = df.iloc[:, -1]
 
-        # Normalise index to timezone-naive dates for cross-asset alignment.
-        # Equities come back in America/New_York, crypto in UTC, etc.
-        # Without this, the join produces all-NaN rows and dropna() wipes everything.
-        idx = series.index
-        if isinstance(idx, pd.DatetimeIndex) and idx.tz is not None:
-            series = series.copy()
-            series.index = idx.tz_convert("UTC").normalize().tz_localize(None)
-        elif not isinstance(idx, pd.DatetimeIndex):
-            # Cache corruption: index degraded to strings on round-trip
-            series = series.copy()
-            series.index = pd.to_datetime(idx, utc=True).normalize().tz_localize(None)
+        close_frames[ticker] = _local_dates(series)
 
-        close_frames[ticker] = series
-
-    prices = pd.DataFrame(close_frames)
-    returns = prices.pct_change().dropna()
+    # Align prices on the dates every asset traded, then difference. The
+    # other order loses data: differencing a union of calendars leaves the
+    # return after each gap undefined, so an equity next to bitcoin lost
+    # every Monday (pandas 3) or showed flat weekends (pandas 2).
+    prices = pd.DataFrame(close_frames).sort_index().dropna()
+    returns = prices.pct_change().iloc[1:]
     return returns
+
+
+def _local_dates(series: pd.Series) -> pd.Series:
+    """A price series on timezone-naive dates, each market on its own date.
+
+    Equities come back in America/New_York, crypto in UTC, the Nikkei in
+    Asia/Tokyo. Dropping the zone keeps local wall time, so a Tokyo close
+    stays on its Tokyo date; converting to UTC first would move it to the
+    previous day. Daily bars become plain dates; intraday bars keep their
+    times.
+    """
+    series = series.copy()
+    idx = series.index
+    if isinstance(idx, pd.DatetimeIndex):
+        local = idx.tz_localize(None) if idx.tz is not None else idx
+    else:
+        # A cache round-trip can degrade the index to strings, each with
+        # its own offset; parse them one by one, keeping local time.
+        stamps = [pd.Timestamp(x) for x in idx]
+        local = pd.DatetimeIndex([s.tz_localize(None) if s.tzinfo is not None else s for s in stamps])
+    days = local.normalize()
+    series.index = days if not days.has_duplicates else local
+    return series
 
 
 def detect_regimes(
@@ -106,10 +125,10 @@ def detect_regimes(
     the ``signal`` parameter controls how returns are reduced to a
     univariate series before fitting:
 
-    * ``"mean"`` — arithmetic mean across assets (default).
-    * ``"pca"``  — first principal component, preserving multivariate
+    * ``"mean"``: arithmetic mean across assets (default).
+    * ``"pca"``: first principal component, preserving multivariate
       correlation structure.
-    * ``"min"``  — worst-performing asset each period (most
+    * ``"min"``: worst-performing asset each period (most
       conservative signal).
 
     Args:
@@ -212,39 +231,111 @@ def construct_portfolio(
         raise ValueError(f"Unknown method: {method}")
 
 
+class BacktestSummary(ResultDict):
+    """The result of :func:`backtest`: a dict that also explains itself."""
+
+    def summary(self) -> str:
+        curve = self["equity_curve"]
+        n = len(curve)
+        span = ""
+        if isinstance(curve.index, pd.DatetimeIndex) and n:
+            span = f" from {curve.index[0].date()} to {curve.index[-1].date()}"
+        rebalance = self.get("rebalance", "daily")
+        return (
+            f"Over {n:,} periods{span}, rebalanced {rebalance}, the portfolio returned "
+            f"{self['total_return']:+.1%} in total, {self['annualised_return']:+.1%} a year, with "
+            f"volatility of {self['annualised_volatility']:.1%} a year and a worst fall of "
+            f"{-self['max_drawdown']:.1%}. Return over volatility: {self['sharpe_ratio']:.2f}."
+        )
+
+
+def _rebalance_points(index: pd.Index, rebalance: str) -> np.ndarray:
+    """True where the portfolio is reset to its target weights."""
+    n = len(index)
+    if rebalance == "daily":
+        return np.ones(n, dtype=bool)
+    if isinstance(index, pd.DatetimeIndex):
+        period = index.to_period("W" if rebalance == "weekly" else "M")
+        points = np.r_[True, np.asarray(period[1:] != period[:-1], dtype=bool)]
+    else:
+        every = 5 if rebalance == "weekly" else 21
+        points = np.arange(n) % every == 0
+    return np.asarray(points, dtype=bool)
+
+
 def backtest(
     returns_df: pd.DataFrame,
     weights: dict[str, float],
-    rebalance: str = "monthly",
+    rebalance: str = "daily",
     initial_capital: float = 10000.0,
-) -> dict[str, Any]:
-    """Run a simple portfolio backtest with fixed weights.
+) -> BacktestSummary:
+    """Run a simple portfolio backtest with fixed target weights.
 
-    Computes an equity curve by applying the given weights to the
-    returns DataFrame, rebalancing at the specified frequency.
+    The portfolio starts at its target weights and is reset to them at
+    each rebalance; in between, holdings drift with prices. Weights are
+    fractions of capital: if they sum to less than one, the rest is cash
+    earning nothing.
 
     Args:
         returns_df: DataFrame of simple returns (assets as columns).
         weights: Dictionary mapping asset names to target weights.
-        rebalance: Rebalance frequency: ``"daily"``, ``"weekly"``,
-            ``"monthly"``.
+        rebalance: ``"daily"`` (the default: back to target every
+            period), ``"weekly"`` or ``"monthly"`` (at the first period
+            of each calendar week or month; every 5 or 21 rows if the
+            index has no dates).
         initial_capital: Starting portfolio value.
 
     Returns:
-        Dictionary with keys:
+        A dict, which also explains itself, with keys:
         - ``"equity_curve"``: pandas Series of portfolio values.
         - ``"returns"``: pandas Series of portfolio returns.
         - ``"total_return"``: total percentage return.
         - ``"annualised_return"``: annualised return.
         - ``"annualised_volatility"``: annualised volatility.
-        - ``"sharpe_ratio"``: Sharpe ratio.
+        - ``"sharpe_ratio"``: annualised return over annualised volatility.
         - ``"max_drawdown"``: maximum drawdown.
-    """
-    assets = list(returns_df.columns)
-    w = np.array([weights.get(a, 0.0) for a in assets])
+        - ``"weights"``: the target weights.
+        - ``"rebalance"``: the rebalance schedule used.
 
-    # Portfolio returns
-    port_returns = (returns_df.values * w).sum(axis=1)
+    Raises:
+        ValueError: On an unknown schedule, no returns, or returns that
+            contain NaN or infinite values.
+        KeyError: If the weights name an asset the returns do not have.
+
+    Notes:
+        Before QuantLite 1.12 ``rebalance`` was accepted but ignored, and
+        every backtest rebalanced daily, although the documented default
+        was monthly. The default is now ``"daily"``, so calls that did not
+        set it return what they always did; ``"weekly"`` and
+        ``"monthly"`` now do what they say.
+    """
+    if rebalance not in ("daily", "weekly", "monthly"):
+        raise ValueError(f"rebalance must be 'daily', 'weekly' or 'monthly', got {rebalance!r}.")
+    assets = list(returns_df.columns)
+    unknown = sorted(set(map(str, weights)) - set(map(str, assets)))
+    if unknown:
+        raise KeyError(f"weights name assets the returns do not have: {unknown}; they have {assets}.")
+    if len(returns_df) == 0:
+        raise ValueError("there are no returns to backtest.")
+    values = returns_df.to_numpy(dtype=float)
+    if not np.isfinite(values).all():
+        raise ValueError("returns contain NaN or infinite values; drop or fill them first.")
+    w = np.array([weights.get(a, 0.0) for a in assets], dtype=float)
+
+    if rebalance == "daily":
+        port_returns = (values * w).sum(axis=1)
+    else:
+        reset = _rebalance_points(returns_df.index, rebalance)
+        cash_weight = 1.0 - float(w.sum())
+        port_returns = np.empty(len(values))
+        holdings, cash, value = w.copy(), cash_weight, 1.0
+        for i, row in enumerate(values):
+            if reset[i]:
+                holdings, cash = w * value, cash_weight * value
+            holdings = holdings * (1.0 + row)
+            new_value = float(holdings.sum()) + cash
+            port_returns[i] = new_value / value - 1.0
+            value = new_value
     equity = initial_capital * np.cumprod(1.0 + port_returns)
 
     equity_series = pd.Series(equity, index=returns_df.index)
@@ -256,27 +347,46 @@ def backtest(
     ann_vol = float(np.std(port_returns, ddof=1) * np.sqrt(252)) if n > 1 else 0.0
     sharpe = ann_ret / ann_vol if ann_vol > 0 else 0.0
 
-    peak = np.maximum.accumulate(equity)
+    peak = np.maximum(np.maximum.accumulate(equity), initial_capital)
     dd = (equity - peak) / np.where(peak > 0, peak, 1.0)
-    max_dd = float(np.min(dd))
+    max_dd = float(min(np.min(dd), 0.0))
 
-    return {
-        "equity_curve": equity_series,
-        "returns": returns_series,
-        "total_return": total_ret,
-        "annualised_return": ann_ret,
-        "annualised_volatility": ann_vol,
-        "sharpe_ratio": sharpe,
-        "max_drawdown": max_dd,
-        "weights": weights,
-    }
+    return BacktestSummary(
+        equity_curve=equity_series,
+        returns=returns_series,
+        total_return=total_ret,
+        annualised_return=ann_ret,
+        annualised_volatility=ann_vol,
+        sharpe_ratio=sharpe,
+        max_drawdown=max_dd,
+        weights=weights,
+        rebalance=rebalance,
+    )
+
+
+class TearsheetSummary(ResultDict):
+    """The result of :func:`tearsheet`: a dict that also explains itself."""
+
+    def summary(self) -> str:
+        parts = []
+        m = self.get("overall_metrics")
+        if isinstance(m, dict):
+            parts.append(
+                f"Total return {m['total_return']:+.1%}; {m['annualised_return']:+.1%} a year at "
+                f"{m['annualised_volatility']:.1%} volatility; worst fall {-m['max_drawdown']:.1%}."
+            )
+        for key in ("honesty", "versus_gaussian"):
+            text = self.get(key)
+            if isinstance(text, str) and text:
+                parts.append(text)
+        return "\n\n".join(parts) if parts else "Tearsheet."
 
 
 def tearsheet(
     backtest_result: dict[str, Any],
     regimes: np.ndarray | None = None,
     save: str | None = None,
-) -> dict[str, Any]:
+) -> TearsheetSummary:
     """Generate a tearsheet from backtest results.
 
     Wraps the regime-aware tearsheet when regimes are provided,
@@ -341,7 +451,7 @@ def tearsheet(
     if save is not None:
         _save_tearsheet(ts, save)
 
-    return ts
+    return TearsheetSummary(ts)
 
 
 def _save_tearsheet(ts: dict[str, Any], path: str) -> None:

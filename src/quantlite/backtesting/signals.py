@@ -7,6 +7,8 @@ aligned with the input data.
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pandas as pd
 
@@ -69,20 +71,17 @@ def mean_reversion_signal(
     rolling_mean = prices.rolling(lookback).mean()
     rolling_std = prices.rolling(lookback).std()
 
-    z_score = (prices - rolling_mean) / rolling_std.replace(0, np.nan)
+    # DataFrame in, DataFrame out; Series in, Series out. pandas preserves
+    # the type but the stubs cannot express it across the union.
+    z_score: Any = (prices - rolling_mean) / rolling_std.replace(0, np.nan)
 
-    signal = pd.DataFrame(0.0, index=prices.index, columns=prices.columns) if isinstance(prices, pd.DataFrame) else pd.Series(0.0, index=prices.index)
+    signal: Any = pd.DataFrame(0.0, index=prices.index, columns=prices.columns) if isinstance(prices, pd.DataFrame) else pd.Series(0.0, index=prices.index)
 
-    if isinstance(z_score, pd.DataFrame):
-        signal = signal.copy()
-        signal[z_score < -z_threshold] = 1.0
-        signal[z_score > z_threshold] = -1.0
-    else:
-        signal = signal.copy()
-        signal[z_score < -z_threshold] = 1.0
-        signal[z_score > z_threshold] = -1.0
+    signal = signal.mask(z_score < -z_threshold, 1.0)
+    signal = signal.mask(z_score > z_threshold, -1.0)
 
-    return signal
+    result: pd.DataFrame | pd.Series = signal
+    return result
 
 
 def volatility_targeting(
@@ -141,15 +140,12 @@ def trend_following(
     fast_ma = prices.rolling(fast_window).mean()
     slow_ma = prices.rolling(slow_window).mean()
 
-    signal = (fast_ma > slow_ma).astype(float) * 2 - 1
+    signal: Any = (fast_ma > slow_ma).astype(float) * 2 - 1
     # NaN where either MA is NaN
-    mask = fast_ma.isna() | slow_ma.isna()
-    if isinstance(signal, pd.DataFrame):
-        signal[mask] = np.nan
-    else:
-        signal[mask] = np.nan
+    signal = signal.mask(fast_ma.isna() | slow_ma.isna())
 
-    return signal
+    result: pd.DataFrame | pd.Series = signal
+    return result
 
 
 def regime_filter(

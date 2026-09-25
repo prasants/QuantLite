@@ -21,9 +21,11 @@ __all__ = [
 ]
 
 
-def _max_drawdown(equity: np.ndarray) -> float:
-    """Compute maximum drawdown from an equity curve."""
+def _max_drawdown(equity: np.ndarray, start: float | None = None) -> float:
+    """Compute maximum drawdown from an equity curve, measured from ``start`` if given."""
     peak = np.maximum.accumulate(equity)
+    if start is not None:
+        peak = np.maximum(peak, start)
     dd = (equity - peak) / np.where(peak > 0, peak, 1.0)
     return float(np.min(dd))
 
@@ -62,7 +64,7 @@ def regime_tearsheet(
 
     # Equity curve
     equity = initial_capital * np.cumprod(1.0 + arr)
-    peak = np.maximum.accumulate(equity)
+    peak = np.maximum(np.maximum.accumulate(equity), initial_capital)
     drawdowns = (equity - peak) / np.where(peak > 0, peak, 1.0)
 
     # Index
@@ -83,7 +85,7 @@ def regime_tearsheet(
     ann_return = float((1.0 + total_return) ** (252.0 / max(len(arr), 1)) - 1.0)
     ann_vol = float(np.std(arr, ddof=1) * np.sqrt(252)) if len(arr) > 1 else 0.0
     sharpe = ann_return / ann_vol if ann_vol > 0 else 0.0
-    max_dd = _max_drawdown(equity) if len(equity) > 0 else 0.0
+    max_dd = _max_drawdown(equity, initial_capital) if len(equity) > 0 else 0.0
 
     overall = {
         "total_return": total_return,
@@ -117,7 +119,7 @@ def regime_tearsheet(
             "annualised_return": bench_ann,
             "annualised_volatility": bench_vol,
             "sharpe_ratio": bench_ann / bench_vol if bench_vol > 0 else 0.0,
-            "max_drawdown": _max_drawdown(bench_equity) if len(bench_equity) > 0 else 0.0,
+            "max_drawdown": _max_drawdown(bench_equity, initial_capital) if len(bench_equity) > 0 else 0.0,
         }
 
     return result

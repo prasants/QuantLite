@@ -74,18 +74,18 @@ Streaming regime detector using windowed HMM inference.
 
 **Properties:**
 
-- `n_regimes` — number of hidden regimes
-- `observation_count` — total observations processed
-- `is_fitted` — whether the detector has a fitted model
-- `current_regime` — current regime index, or `None` if not yet fitted
-- `history` — list of all `RegimeUpdate` results
+- `n_regimes`: number of hidden regimes
+- `observation_count`: total observations processed
+- `is_fitted`: whether the detector has a fitted model
+- `current_regime`: current regime index, or `None` if not yet fitted
+- `history`: list of all `RegimeUpdate` results
 
 **Methods:**
 
-- `fit(returns)` — pre-train on historical return data
-- `update(observation) -> RegimeUpdate` — process a new observation
-- `batch_update(observations) -> list[RegimeUpdate]` — process multiple observations
-- `reset()` — reset to initial state
+- `fit(returns)`: pre-train on historical return data
+- `update(observation) -> RegimeUpdate`: process a new observation
+- `batch_update(observations) -> list[RegimeUpdate]`: process multiple observations
+- `reset()`: reset to initial state
 
 ## Comparison to Batch HMM
 
@@ -126,7 +126,7 @@ detector = ql.OnlineRegimeDetector(
 )
 detector.fit(historical)
 
-# Now process "live" data — a sudden volatility spike
+# Now process "live" data: a sudden volatility spike
 crisis_returns = np.random.normal(-0.005, 0.04, 30)
 normal_returns = np.random.normal(0.0005, 0.008, 30)
 live_data = np.concatenate([crisis_returns, normal_returns])
@@ -260,9 +260,9 @@ The detector maintains a `deque` of size `window_size` (default 252). On each `u
 
 This means:
 
-- **Memory is bounded** — only `window_size` observations are stored
-- **Inference is local** — only the recent window affects regime estimates
-- **The model adapts** — periodic refitting captures structural changes
+- **Memory is bounded**: only `window_size` observations are stored
+- **Inference is local**: only the recent window affects regime estimates
+- **The model adapts**: periodic refitting captures structural changes
 
 ## Tuning the Detector
 

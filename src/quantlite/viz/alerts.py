@@ -107,7 +107,7 @@ def plot_threshold_monitor(
         ax.axhline(upper_threshold, color=FEW_PALETTE["negative"],
                     linewidth=1.2, linestyle="--")
         ax.fill_between(timestamps, upper_threshold, values,
-                        where=values > upper_threshold,
+                        where=(np.asarray(values) > upper_threshold).tolist(),
                         alpha=0.15, color=FEW_PALETTE["negative"],
                         interpolate=True)
         direct_label(ax, timestamps[-1], upper_threshold,
@@ -118,7 +118,7 @@ def plot_threshold_monitor(
         ax.axhline(lower_threshold, color=FEW_PALETTE["secondary"],
                     linewidth=1.2, linestyle="--")
         ax.fill_between(timestamps, lower_threshold, values,
-                        where=values < lower_threshold,
+                        where=(np.asarray(values) < lower_threshold).tolist(),
                         alpha=0.15, color=FEW_PALETTE["secondary"],
                         interpolate=True)
         direct_label(ax, timestamps[-1], lower_threshold,

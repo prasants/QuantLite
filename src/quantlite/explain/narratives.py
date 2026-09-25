@@ -89,7 +89,7 @@ def _classify_regime(
 
 def _compute_durations(labels: np.ndarray) -> dict[int, list[int]]:
     """Compute consecutive run lengths per regime."""
-    durations = {}  # type: Dict[int, List[int]]
+    durations: dict[int, list[int]] = {}
     if len(labels) == 0:
         return durations
 

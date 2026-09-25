@@ -176,3 +176,51 @@ class TestFullPipeline:
         assert "equity_curve" in ts
         assert "regime_metrics" in ts
         assert result["total_return"] != 0.0
+
+
+class TestFetchAlignment:
+    """The front door must not lose days when calendars differ."""
+
+    @staticmethod
+    def fake_fetch(frames):
+        def _fetch(tickers, source=None, period=None, **kwargs):
+            return {k: frames[k] for k in tickers}
+
+        return _fetch
+
+    def test_mondays_survive_next_to_bitcoin(self, monkeypatch):
+        import quantlite.data
+        from quantlite.pipeline import fetch
+
+        ny = pd.bdate_range("2024-01-01", "2024-03-29", tz="America/New_York")
+        utc = pd.date_range("2024-01-01", "2024-03-31", tz="UTC")
+        spy = pd.DataFrame({"close": 100 * np.cumprod(np.full(len(ny), 1.01))}, index=ny)
+        btc = pd.DataFrame({"close": 100 * np.cumprod(np.full(len(utc), 1.02))}, index=utc)
+        monkeypatch.setattr(quantlite.data, "fetch", self.fake_fetch({"SPY": spy, "BTC": btc}))
+        r = fetch(["SPY", "BTC"])
+        assert (r.index.dayofweek == 0).sum() == 12
+        assert (r.index.dayofweek >= 5).sum() == 0
+        mondays = r[r.index.dayofweek == 0]
+        assert np.allclose(mondays["SPY"], 0.01)
+        assert np.allclose(mondays["BTC"], 1.02**3 - 1)  # Friday to Monday
+        assert not r.isna().any().any()
+
+    def test_tokyo_closes_keep_their_dates(self, monkeypatch):
+        import quantlite.data
+        from quantlite.pipeline import fetch
+
+        tokyo = pd.bdate_range("2024-08-01", "2024-08-09", tz="Asia/Tokyo")
+        nikkei = pd.DataFrame({"close": np.arange(1.0, len(tokyo) + 1)}, index=tokyo)
+        monkeypatch.setattr(quantlite.data, "fetch", self.fake_fetch({"N225": nikkei}))
+        r = fetch(["N225"])
+        assert r.index[0] == pd.Timestamp("2024-08-02")
+        assert r.loc["2024-08-05", "N225"] == pytest.approx(3 / 2 - 1)
+
+    def test_string_index_from_a_cache(self, monkeypatch):
+        import quantlite.data
+        from quantlite.pipeline import fetch
+
+        idx = pd.bdate_range("2024-08-01", "2024-08-09", tz="Asia/Tokyo").astype(str)
+        frame = pd.DataFrame({"close": np.arange(1.0, len(idx) + 1)}, index=idx)
+        monkeypatch.setattr(quantlite.data, "fetch", self.fake_fetch({"N225": frame}))
+        assert fetch(["N225"]).index[0] == pd.Timestamp("2024-08-02")

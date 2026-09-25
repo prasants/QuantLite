@@ -223,10 +223,11 @@ def detect_changepoints(
     Raises:
         ValueError: On unknown method.
     """
-    has_dates = isinstance(returns, pd.Series) and isinstance(
-        returns.index, pd.DatetimeIndex
+    dates = (
+        returns.index
+        if isinstance(returns, pd.Series) and isinstance(returns.index, pd.DatetimeIndex)
+        else None
     )
-    dates = returns.index if has_dates else None
     arr = np.asarray(returns, dtype=float)
 
     if method == "cusum":

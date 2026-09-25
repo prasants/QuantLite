@@ -16,7 +16,7 @@ from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from scipy.stats import rankdata
 
-from .theme import FEW_PALETTE, apply_few_theme, direct_label
+from .theme import FEW_PALETTE, apply_few_theme, direct_label, require_matplotlib
 
 __all__ = [
     "plot_copula_contour",
@@ -31,7 +31,7 @@ def plot_copula_contour(
     data: np.ndarray,
     figsize: tuple[float, float] = (8, 7),
     backend: str = "matplotlib",
-) -> tuple[Figure, Axes] | Any:
+) -> tuple[Figure, Axes]:
     """Plot bivariate copula contour with marginal distributions.
 
     Shows contour lines (no fill) for the fitted copula in the
@@ -48,9 +48,7 @@ def plot_copula_contour(
     Returns:
         Tuple of (Figure, central Axes).
     """
-    if backend == "plotly":
-        from .plotly_backend.dependency import plot_copula_contour as _plotly
-        return _plotly(copula, data)
+    require_matplotlib(backend)
 
     apply_few_theme()
 
@@ -151,7 +149,7 @@ def plot_correlation_matrix(
     corr_matrix: pd.DataFrame,
     figsize: tuple[float, float] | None = None,
     backend: str = "matplotlib",
-) -> tuple[Figure, Axes] | Any:
+) -> tuple[Figure, Axes]:
     """Plot a correlation heatmap with Few's diverging palette.
 
     Uses a muted blue-white-red diverging colourmap. Values annotated
@@ -165,9 +163,7 @@ def plot_correlation_matrix(
     Returns:
         Tuple of (Figure, Axes).
     """
-    if backend == "plotly":
-        from .plotly_backend.dependency import plot_correlation_matrix as _plotly
-        return _plotly(corr_matrix)
+    require_matplotlib(backend)
 
     apply_few_theme()
     n = len(corr_matrix)
@@ -223,9 +219,7 @@ def plot_stress_correlation(
     Returns:
         Tuple of (Figure, array of Axes).
     """
-    if backend == "plotly":
-        from .plotly_backend.dependency import plot_stress_correlation as _plotly
-        return _plotly(calm_corr, stress_corr)
+    require_matplotlib(backend)
 
     apply_few_theme()
     fig, axes = plt.subplots(1, 2, figsize=figsize)
@@ -276,7 +270,7 @@ def plot_correlation_dynamics(
     window: int = 60,
     figsize: tuple[float, float] = (10, 4),
     backend: str = "matplotlib",
-) -> tuple[Figure, Axes] | Any:
+) -> tuple[Figure, Axes]:
     """Plot rolling correlation over time.
 
     Shows the rolling Pearson correlation as a line chart with
@@ -291,9 +285,7 @@ def plot_correlation_dynamics(
     Returns:
         Tuple of (Figure, Axes).
     """
-    if backend == "plotly":
-        from .plotly_backend.dependency import plot_correlation_dynamics as _plotly
-        return _plotly(x, y, window=window)
+    require_matplotlib(backend)
 
     apply_few_theme()
     fig, ax = plt.subplots(1, 1, figsize=figsize)

@@ -2,7 +2,7 @@
 
 A rating is worth money only when the rated party cannot buy a better one.
 The moment a manager can influence the inputs that produce their own score,
-the score drifts from *measurement* toward *marketing* — the failure mode
+the score drifts from *measurement* toward *marketing*: the failure mode
 that hollowed out credit ratings in 2008. The firewall is QuantLite's
 structural defence: a score is **firewall-clean** only when its inputs are
 attested to a source the rated manager does not control.
@@ -76,27 +76,27 @@ edited, and re-serialising the same facts yields the same hash.
 `AttestedScore.verify(returns)` returns a `FirewallReport`. `report.ok` is
 true only when all five hold:
 
-1. **`artifact_consistent`** — the score artifact's content hash matches its
+1. **`artifact_consistent`**: the score artifact's content hash matches its
    fields (untampered score).
-2. **`attestation_consistent`** — the attestation's hash matches its fields
+2. **`attestation_consistent`**: the attestation's hash matches its fields
    (untampered provenance).
-3. **`digests_match`** — attestation, artifact, and the supplied returns
+3. **`digests_match`**: attestation, artifact, and the supplied returns
    share one `input_digest` (the score, the provenance, and the data in hand
    are all about the *same* series).
-4. **`score_reproduces`** — recomputing from the returns reproduces the
+4. **`score_reproduces`**: recomputing from the returns reproduces the
    artifact bit for bit.
-5. **`firewall_clean`** — the attestation names an independent source.
+5. **`firewall_clean`**: the attestation names an independent source.
 
 A `MANAGER_SUBMITTED` score can still pass checks 1–4: it is a real,
 reproducible score. It simply fails check 5, and therefore `ok`. This is
-deliberate — the report distinguishes *"the number is fake"* from *"the
+deliberate: the report distinguishes *"the number is fake"* from *"the
 number is real but the provenance is not independent."* `assert_firewall()`
 collapses the provenance checks into a hard gate that raises `FirewallError`.
 
 ## Why this fits a marketplace operator
 
-When the venue is the custodian of record — a crypto exchange scoring the
-strategies listed on its own quant marketplace — the firewall is the
+When the venue is the custodian of record (a crypto exchange scoring the
+strategies listed on its own quant marketplace), the firewall is the
 cleanest it can possibly be. Returns are derived from venue-side fills the
 manager never touches, so the record cannot be smoothed, back-painted, or
 cherry-picked *at source*. The exchange is both the `attester` and the
@@ -109,7 +109,7 @@ Integration shape for that case:
    strategy account over a period.
 2. It calls `SourceAttestation.create(source=EXCHANGE_CUSTODY, ...)` and
    `compute_score(...)`, then publishes the `AttestedScore`.
-3. Anyone — the allocator, the manager, a regulator — runs
+3. Anyone (the allocator, the manager, a regulator) runs
    `verify(returns)` and gets the same five-check verdict. No trust in the
    exchange's word is required; the data substantiates itself.
 
@@ -122,5 +122,5 @@ Integration shape for that case:
 - It does **not** judge whether the source itself is honest. It guarantees
   the rated manager did not control the inputs; vetting attesters is an
   operational concern, not a cryptographic one.
-- It does **not** weaken the score for controlled sources — it refuses to
+- It does **not** weaken the score for controlled sources; it refuses to
   certify them. The number is still computed; it is simply not firewall-clean.

@@ -26,7 +26,6 @@ _EXTRAS: dict[str, tuple[tuple[str, ...], str]] = {
     "yahoo": (("yfinance",), "Yahoo Finance connector: fetch(..., source='yahoo')"),
     "crypto": (("ccxt",), "Exchange OHLCV, order books, funding history: fetch(..., source='ccxt'), data.funding"),
     "fred": (("fredapi",), "FRED macro series by API key: fetch(..., source='fred')"),
-    "plotly": (("plotly", "kaleido"), "Interactive charts: backend='plotly' on viz functions"),
     "pdf": (("weasyprint",), "PDF tearsheets (also needs the pango and cairo system libraries)"),
     "all": (("hmmlearn",), "HMM regime detection: detect_regimes(method='hmm'); part of the [all] extra"),
 }

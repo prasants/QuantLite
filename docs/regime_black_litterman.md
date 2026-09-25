@@ -8,9 +8,9 @@ Regime-conditional Black-Litterman fixes this. It adjusts both the views themsel
 
 The `quantlite.portfolio.regime_bl` module provides:
 
-- **Standard Black-Litterman** — baseline BL posterior computation
-- **Regime-conditional BL** — views and confidence that adapt to regimes
-- **Weight blending** — probability-weighted blend across regimes
+- **Standard Black-Litterman**: baseline BL posterior computation
+- **Regime-conditional BL**: views and confidence that adapt to regimes
+- **Weight blending**: probability-weighted blend across regimes
 
 ![Black-Litterman Weights by Regime](images/regime_bl_weights.png)
 

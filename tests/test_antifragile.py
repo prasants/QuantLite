@@ -101,7 +101,20 @@ class TestFourthQuadrant:
     def test_returns_correct_keys(self):
         result = fourth_quadrant([0.01, -0.01, 0.02, -0.02, 0.0])
         expected_keys = {"kurtosis", "fat_tailed", "payoff_nonlinearity", "fourth_quadrant", "warning"}
-        assert set(result.keys()) == expected_keys
+        assert expected_keys <= set(result.keys())
+        assert result["normal_benchmark"] == pytest.approx(6.2834, abs=1e-4)
+
+    def test_normal_returns_are_not_flagged_and_the_ratio_matches_theory(self):
+        rng = np.random.default_rng(0)
+        result = fourth_quadrant(rng.normal(0, 0.01, 200_000))
+        assert not result["fourth_quadrant"]
+        assert result["payoff_nonlinearity"] == pytest.approx(result["normal_benchmark"], rel=0.02)
+        assert "cannot rule out a complex payoff" in result.explain()
+
+    def test_fat_tails_are_flagged_with_the_honest_caveat(self):
+        result = fourth_quadrant(np.random.default_rng(1).standard_t(3, 5000) * 0.01)
+        assert result["fourth_quadrant"]
+        assert "which returns cannot show" in result.explain()
 
 
 class TestBarbellAllocation:
@@ -166,8 +179,18 @@ class TestLindyEstimate:
 
     def test_returns_correct_keys(self):
         result = lindy_estimate(50)
-        assert set(result.keys()) == {"age", "expected_remaining", "lower_bound", "total_expected"}
+        assert {"age", "expected_remaining", "lower_bound", "total_expected"} <= set(result.keys())
         assert result["age"] == 50
+
+    def test_bounds_mean_what_they_say(self):
+        # Under the model, P(survive t more | lasted age) = age / (age + t).
+        age, c = 10.0, 0.95
+        result = lindy_estimate(age, c)
+        assert age / (age + result["lower_bound"]) == pytest.approx(c)
+        assert age / (age + result["upper_bound"]) == pytest.approx(1 - c)
+        assert result["lower_bound"] == pytest.approx(10 * 0.05 / 0.95)
+        assert age / (age + result["median_remaining"]) == pytest.approx(0.5)
+        assert "mean remaining life is infinite" in result.explain()
 
 
 class TestSkinInGameScore:

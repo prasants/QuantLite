@@ -9,7 +9,7 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
@@ -158,7 +158,7 @@ def _compute_slippage(
     if model.kind == "fixed":
         return trade_value * model.spread_bps / 10_000
     if model.kind == "volume_impact":
-        return trade_value * model.impact_coeff * np.sqrt(trade_value)
+        return float(trade_value * model.impact_coeff * np.sqrt(trade_value))
     return trade_value * model.spread_bps / 10_000
 
 
@@ -274,7 +274,7 @@ def run_backtest(
 
     price_data = price_data.sort_index()
     returns_df = price_data.pct_change().fillna(0.0)
-    dates = price_data.index
+    dates = cast(pd.DatetimeIndex, price_data.index)
     names = list(price_data.columns)
     n_assets = len(names)
     n_periods = len(dates)
@@ -383,7 +383,7 @@ def run_backtest(
 
     # Compute portfolio returns from value series
     pv_series = pd.Series(pv_history, index=dates)
-    port_returns = pv_series.pct_change().fillna(0.0).values
+    port_returns = pv_series.pct_change().fillna(0.0).to_numpy(dtype=float)
 
     metrics = _compute_metrics(port_returns[1:] if len(port_returns) > 1 else port_returns)
     metrics["initial_capital"] = config.initial_capital

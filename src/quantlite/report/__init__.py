@@ -1,8 +1,7 @@
 """Tearsheet engine for generating professional portfolio reports.
 
 Provides HTML and PDF report generation from backtest results,
-with interactive Plotly charts (or matplotlib fallback) and
-Stephen Few-inspired visual design.
+with matplotlib charts and Stephen Few-inspired visual design.
 """
 
 from __future__ import annotations

@@ -254,8 +254,8 @@ def kelly_with_drawdown_control(
     equity = equity[1:]
 
     # Stats
-    running_max = np.maximum.accumulate(np.insert(equity, 0, 1.0))
-    drawdowns = (np.insert(equity, 0, 1.0) - running_max) / running_max
+    peaks = np.maximum.accumulate(np.insert(equity, 0, 1.0))
+    drawdowns = (np.insert(equity, 0, 1.0) - peaks) / peaks
     max_dd = float(np.min(drawdowns))
     final = float(equity[-1]) if len(equity) > 0 else 1.0
     cagr = float(final ** (252.0 / max(n, 1)) - 1.0) if final > 0 else -1.0

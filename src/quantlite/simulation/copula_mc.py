@@ -10,6 +10,8 @@ from __future__ import annotations
 import numpy as np
 from scipy import stats
 
+from ..core.types import ResultDict
+
 __all__ = [
     "gaussian_copula_mc",
     "t_copula_mc",
@@ -32,21 +34,21 @@ def _ensure_positive_definite(matrix: np.ndarray) -> np.ndarray:
     d = np.sqrt(np.diag(fixed))
     fixed = fixed / np.outer(d, d)
     np.fill_diagonal(fixed, 1.0)
-    return fixed
+    return np.asarray(fixed)
 
 
 def _empirical_cdf(data: np.ndarray) -> np.ndarray:
     """Compute empirical CDF values (rank-based, in (0,1))."""
     from scipy.stats import rankdata
     n = len(data)
-    return rankdata(data, method="ordinal") / (n + 1)
+    return np.asarray(rankdata(data, method="ordinal") / (n + 1))
 
 
 def _inverse_empirical(sorted_data: np.ndarray, u: np.ndarray) -> np.ndarray:
     """Map uniform samples back to data space via empirical quantile function."""
     n = len(sorted_data)
     indices = np.clip((u * n).astype(int), 0, n - 1)
-    return sorted_data[indices]
+    return np.asarray(sorted_data[indices])
 
 
 def gaussian_copula_mc(
@@ -179,10 +181,32 @@ def stress_correlation_mc(
     return gaussian_copula_mc(marginals, corr, n_scenarios=n_scenarios, seed=seed)
 
 
+class JointTailResult(ResultDict):
+    """The result of :func:`joint_tail_probability`, which explains itself."""
+
+    def summary(self) -> str:
+        n_assets = len(self["marginal_probabilities"])
+        joint, indep = self["joint_probability"], self["independent_probability"]
+        text = (
+            f"All {n_assets} assets breach their thresholds together in {joint:.2%} of scenarios "
+            f"({self['n_joint_breaches']:,} of {self['n_scenarios']:,})."
+        )
+        if indep > 0 and joint > 0:
+            text += f" Independent assets would do so in {indep:.3%}: a joint breach is {joint / indep:.1f} times as likely."
+        elif joint == 0:
+            text += " None did, so the probability is below what this many scenarios can measure."
+        conds = self["conditional_probabilities"]
+        if conds and max(conds) > 0:
+            lo, hi = f"{min(conds):.0%}", f"{max(conds):.0%}"
+            span = f"is {lo}" if lo == hi else f"ranges from {lo} to {hi}"
+            text += f" Given that any one breaches, the chance all do {span}."
+        return text
+
+
 def joint_tail_probability(
     simulated_returns: np.ndarray,
     thresholds: list[float] | np.ndarray,
-) -> dict[str, float]:
+) -> JointTailResult:
     """Compute joint tail probabilities from simulation output.
 
     Estimates the probability of multiple assets simultaneously
@@ -206,10 +230,20 @@ def joint_tail_probability(
             given each asset breaches
         - ``"n_joint_breaches"``: count of joint breach scenarios
         - ``"n_scenarios"``: total scenarios
+        - ``"independent_probability"``: the joint probability if the
+            assets were independent (the product of the marginals)
+
+    Raises:
+        ValueError: If the thresholds do not match the number of assets.
     """
-    thresholds_arr = np.asarray(thresholds, dtype=float)
+    simulated_returns = np.asarray(simulated_returns, dtype=float)
+    thresholds_arr = np.asarray(thresholds, dtype=float).ravel()
+    if simulated_returns.ndim != 2:
+        raise ValueError("simulated_returns must be 2-D: (n_scenarios, n_assets).")
     n_scenarios = simulated_returns.shape[0]
     n_assets = simulated_returns.shape[1]
+    if thresholds_arr.size != n_assets:
+        raise ValueError(f"need one threshold per asset ({n_assets}), got {thresholds_arr.size}.")
 
     # Individual breaches
     breaches = simulated_returns < thresholds_arr[np.newaxis, :]
@@ -229,10 +263,11 @@ def joint_tail_probability(
         else:
             conditional_probs.append(0.0)
 
-    return {
-        "joint_probability": joint_prob,
-        "marginal_probabilities": marginal_probs,
-        "conditional_probabilities": conditional_probs,
-        "n_joint_breaches": joint_count,
-        "n_scenarios": n_scenarios,
-    }
+    return JointTailResult(
+        joint_probability=joint_prob,
+        marginal_probabilities=marginal_probs,
+        conditional_probabilities=conditional_probs,
+        n_joint_breaches=joint_count,
+        n_scenarios=n_scenarios,
+        independent_probability=float(np.prod(marginal_probs)),
+    )

@@ -286,3 +286,29 @@ class TestResult:
         ts = tearsheet(fake)
         assert "honesty" in ts
         assert ts["honesty"].startswith("Verdict:")
+
+
+class TestLuckFromTrials:
+    def test_trials_supply_the_dispersion(self, strong):
+        rng = np.random.default_rng(12)
+        trials = rng.normal(0.0002, 0.01, (15, 400))
+        with_trials = honesty_check(strong, trial_returns=trials, with_ci=False)
+        theory = honesty_check(strong, n_trials=15, with_ci=False)
+        assert with_trials.luck_basis == "trials"
+        assert theory.luck_basis == "theory"
+        assert with_trials.luck_sharpe != pytest.approx(theory.luck_sharpe)
+        assert "trials' Sharpe ratios spread" in with_trials.summary()
+        assert "if none of them had any skill" in theory.summary()
+
+    def test_constant_trial_raises_by_position(self, strong):
+        trials = np.random.default_rng(1).normal(0, 0.01, (4, 200))
+        trials[2] = 0.001
+        with pytest.raises(ValueError, match="trial 2 has constant returns"):
+            honesty_check(strong, trial_returns=trials)
+
+    def test_identical_trials_add_no_luck(self, strong):
+        one = np.random.default_rng(2).normal(0.0003, 0.01, 300)
+        r = honesty_check(strong, trial_returns=np.vstack([one] * 5), with_ci=False)
+        assert r.luck_sharpe == pytest.approx(0.0, abs=1e-12)
+        assert r.dsr == pytest.approx(r.psr, rel=1e-12)
+        assert any("added no luck" in n for n in r.notes)

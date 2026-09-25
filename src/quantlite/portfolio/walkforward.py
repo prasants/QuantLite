@@ -127,9 +127,9 @@ def calmar_score(returns: np.ndarray) -> float:
     if len(returns) < 2:
         return 0.0
     equity = np.cumprod(1.0 + returns)
-    running_max = np.maximum.accumulate(equity)
+    running_max = np.maximum(np.maximum.accumulate(equity), 1.0)
     drawdowns = (equity - running_max) / running_max
-    max_dd = float(np.min(drawdowns))
+    max_dd = float(min(np.min(drawdowns), 0.0))
     if abs(max_dd) < 1e-12:
         return 0.0
     ann_ret = float(equity[-1] ** (252.0 / len(returns)) - 1.0)
@@ -148,9 +148,9 @@ def max_drawdown_score(returns: np.ndarray) -> float:
     if len(returns) < 2:
         return 0.0
     equity = np.cumprod(1.0 + returns)
-    running_max = np.maximum.accumulate(equity)
+    running_max = np.maximum(np.maximum.accumulate(equity), 1.0)
     drawdowns = (equity - running_max) / running_max
-    return float(np.min(drawdowns))
+    return float(min(np.min(drawdowns), 0.0))
 
 
 def walk_forward(

@@ -134,17 +134,17 @@ def _build_summary(report: BenchmarkReport) -> list[dict[str, Any]]:
             })
 
     # Crisis performance summary
-    for cr in report.crisis_results:
+    for crisis in report.crisis_results:
         rows.append({
             "category": "Crisis Performance",
-            "dataset": cr.crisis_key,
+            "dataset": crisis.crisis_key,
             "method": "Gaussian VaR",
             "metric": "violation_rate",
-            "value": cr.gaussian_violation_rate,
-            "baseline": cr.evt_violation_rate,
+            "value": crisis.gaussian_violation_rate,
+            "baseline": crisis.evt_violation_rate,
             "improvement_pct": (
-                (cr.gaussian_violation_rate - cr.evt_violation_rate)
-                / max(cr.gaussian_violation_rate, 1e-10) * 100
+                (crisis.gaussian_violation_rate - crisis.evt_violation_rate)
+                / max(crisis.gaussian_violation_rate, 1e-10) * 100
             ),
         })
 

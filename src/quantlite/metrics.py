@@ -85,6 +85,7 @@ def max_drawdown(returns: np.ndarray | pd.Series | list[float]) -> float:
     if len(arr) == 0:
         return 0.0
     cum = np.cumprod(1 + arr)
-    roll_max = np.maximum.accumulate(cum)
+    # The starting value is the first peak, so a loss in the first period counts.
+    roll_max = np.maximum(np.maximum.accumulate(cum), 1.0)
     drawdown = (cum - roll_max) / roll_max
-    return float(drawdown.min())
+    return float(min(drawdown.min(), 0.0))

@@ -82,7 +82,7 @@ def _compute_metrics(
 
     # Max drawdown
     cumulative = np.cumprod(1 + port_ret)
-    running_max = np.maximum.accumulate(cumulative)
+    running_max = np.maximum(np.maximum.accumulate(cumulative), 1.0)
     drawdowns = (cumulative - running_max) / running_max
     max_dd = float(-np.min(drawdowns))
 
@@ -183,7 +183,7 @@ def stress_correlations(
     np.fill_diagonal(stressed_corr, 1.0)
 
     # Generate stressed returns using Cholesky
-    stds = returns_df.std().values
+    stds = returns_df.std().to_numpy(dtype=float)
     stressed_cov = np.outer(stds, stds) * stressed_corr
     try:
         L = np.linalg.cholesky(stressed_cov)
@@ -195,7 +195,7 @@ def stress_correlations(
 
     rng = np.random.RandomState(42)
     z = rng.randn(len(returns_df), n)
-    means = returns_df.mean().values
+    means = returns_df.mean().to_numpy(dtype=float)
     stressed_returns = z @ L.T + means
 
     stressed_df = pd.DataFrame(

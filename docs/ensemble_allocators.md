@@ -6,10 +6,10 @@ No single allocation strategy dominates in all market conditions. HRP excels whe
 
 Ensemble allocation blends multiple strategies into a single portfolio, diversifying across methodologies rather than just across assets. The `quantlite.portfolio.ensemble` module provides:
 
-- **Equal-weight blending** — simple average across strategies
-- **Inverse-error weighting** — strategies with lower tracking error get more weight
-- **Regime-confidence weighting** — strategies weighted by how well they match the current regime
-- **Consensus portfolio** — the minimum weight each asset receives across all strategies (where everyone agrees)
+- **Equal-weight blending**: simple average across strategies
+- **Inverse-error weighting**: strategies with lower tracking error get more weight
+- **Regime-confidence weighting**: strategies weighted by how well they match the current regime
+- **Consensus portfolio**: the minimum weight each asset receives across all strategies (where everyone agrees)
 
 ![Strategy Agreement Matrix](images/ensemble_agreement.png)
 

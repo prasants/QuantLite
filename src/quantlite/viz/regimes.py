@@ -14,13 +14,14 @@ import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
-from .theme import FEW_PALETTE, apply_few_theme
+from .theme import FEW_PALETTE, apply_few_theme, direct_label, require_matplotlib
 
 __all__ = [
     "plot_regime_timeline",
     "plot_regime_distributions",
     "plot_transition_matrix",
     "plot_regime_summary",
+    "plot_changepoints",
 ]
 
 # Muted palette for regime colouring (max 5 regimes)
@@ -39,7 +40,7 @@ def plot_regime_timeline(
     changepoints: list[int] | None = None,
     figsize: tuple[float, float] = (12, 4.5),
     backend: str = "matplotlib",
-) -> tuple[Figure, Axes] | Any:
+) -> tuple[Figure, Axes]:
     """Plot cumulative returns with a regime colour band below.
 
     The main chart shows cumulative returns. A thin horizontal band
@@ -55,9 +56,7 @@ def plot_regime_timeline(
     Returns:
         Tuple of (Figure, Axes).
     """
-    if backend == "plotly":
-        from .plotly_backend.regimes import plot_regime_timeline as _plotly
-        return _plotly(returns, regimes, changepoints=changepoints)
+    require_matplotlib(backend)
 
     apply_few_theme()
     arr = np.asarray(returns, dtype=float)
@@ -125,9 +124,7 @@ def plot_regime_distributions(
     Returns:
         Tuple of (Figure, array of Axes).
     """
-    if backend == "plotly":
-        from .plotly_backend.regimes import plot_regime_distributions as _plotly
-        return _plotly(returns, regimes, bins=bins)
+    require_matplotlib(backend)
 
     apply_few_theme()
     arr = np.asarray(returns, dtype=float)
@@ -175,7 +172,7 @@ def plot_transition_matrix(
     model: Any,
     figsize: tuple[float, float] = (5, 4),
     backend: str = "matplotlib",
-) -> tuple[Figure, Axes] | Any:
+) -> tuple[Figure, Axes]:
     """Plot the regime transition probability matrix.
 
     Cell colour intensity proportional to probability. Values
@@ -189,9 +186,7 @@ def plot_transition_matrix(
     Returns:
         Tuple of (Figure, Axes).
     """
-    if backend == "plotly":
-        from .plotly_backend.regimes import plot_transition_matrix as _plotly
-        return _plotly(model)
+    require_matplotlib(backend)
 
     apply_few_theme()
     fig, ax = plt.subplots(1, 1, figsize=figsize)
@@ -317,3 +312,67 @@ def plot_regime_summary(
 
     fig.tight_layout()
     return fig, fig.axes
+
+
+def plot_changepoints(
+    returns: np.ndarray | pd.Series,
+    changepoints: list[Any],
+    figsize: tuple[float, float] = (10, 4.5),
+) -> tuple[Figure, Axes]:
+    """Cumulative return with detected changepoints marked.
+
+    Accepts the ``ChangePoint`` objects returned by
+    :func:`quantlite.regimes.changepoint.detect_changepoints` or plain
+    integer positions. A Series with a DatetimeIndex puts dates on the
+    x axis. Up to eight changepoints are labelled directly with their
+    date or position, staggered so neighbours do not collide; beyond
+    that the lines speak for themselves and the title gives the count.
+
+    Args:
+        returns: Simple periodic returns.
+        changepoints: ``ChangePoint`` objects or integer positions.
+        figsize: Figure size in inches.
+
+    Returns:
+        Tuple of (Figure, Axes).
+    """
+    apply_few_theme()
+    arr = np.asarray(returns, dtype=float).ravel()
+    cum = np.cumprod(1.0 + np.nan_to_num(arr))
+    x: Any = (
+        returns.index
+        if isinstance(returns, pd.Series) and isinstance(returns.index, pd.DatetimeIndex)
+        else np.arange(len(arr))
+    )
+    fig, ax = plt.subplots(1, 1, figsize=figsize)
+    ax.plot(x, cum, color=FEW_PALETTE["grey_dark"], linewidth=1.2)
+    top = float(cum.max())
+    step = 0.06 * (top - float(cum.min()) or 1.0)
+    # Beyond a handful, per-line labels collide into noise; the lines
+    # alone carry the message and the title carries the count.
+    positions = sorted(int(getattr(cp, "index", cp)) for cp in changepoints)
+    label_each = len(positions) <= 8
+    row_ends: list[float] = []
+    for idx in positions:
+        if not 0 <= idx < len(arr):
+            raise ValueError(f"changepoint position {idx} is outside the series (length {len(arr)})")
+        xpos = x[idx]
+        ax.axvline(xpos, color=FEW_PALETTE["negative"], linewidth=1.0 if label_each else 0.6,
+                   linestyle="--", alpha=1.0 if label_each else 0.5)
+        if label_each:
+            # Stagger labels that would overlap: a label needs about an
+            # eighth of the width, so a close neighbour drops a row.
+            frac = idx / max(len(arr) - 1, 1)
+            row = next((i for i, end in enumerate(row_ends) if frac >= end), len(row_ends))
+            if row == len(row_ends):
+                row_ends.append(0.0)
+            row_ends[row] = frac + 0.13
+            when = xpos.strftime("%Y-%m-%d") if hasattr(xpos, "strftime") else str(idx)
+            direct_label(ax, xpos, top - row * step, f" {when}",
+                         colour=FEW_PALETTE["negative"], fontsize=8, va="top")
+    ax.set_ylabel("growth of 1")
+    ax.set_title(f"Changepoints ({len(changepoints)} detected)", loc="left")
+    ax.yaxis.grid(True)
+    fig.tight_layout()
+    return fig, ax
+

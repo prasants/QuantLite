@@ -23,6 +23,17 @@ ql.tearsheet(result, regimes=regimes, save="portfolio.html")
 
 Five lines. Fetch data, detect market regimes, build a regime-aware portfolio, backtest it, and generate a full tearsheet. That is the Dream API.
 
+Then four questions, one call each, every answer in plain English:
+
+```python
+ql.honesty_check(returns, n_trials=20).explain()   # is this Sharpe ratio real, or the best of twenty tries?
+ql.versus_gaussian(returns).explain()              # the tail your data shows, beside what a normal model says
+ql.ruin_check(returns, leverage=3).explain()       # what leverage does to the path you actually live
+ql.replay_all(prices, weights, prices=True).explain()  # every historical crisis your data covers, replayed
+```
+
+And one to check the library itself: `ql.reference_check()` reproduces 19 published results, from the deflated Sharpe ratio to the Kelly fraction, and shows any difference.
+
 ---
 
 ## Why QuantLite
@@ -30,13 +41,14 @@ Five lines. Fetch data, detect market regimes, build a regime-aware portfolio, b
 - **Fat tails are the default, not an afterthought.** Student-t, Lévy stable, GPD, and GEV distributions are first-class citizens. Gaussian is explicitly opt-in, never implicit.
 - **Operationalises Taleb, Peters, and Lopez de Prado.** Ergodicity economics, antifragility scoring, the Fourth Quadrant map, Deflated Sharpe Ratios, and CSCV overfitting detection are built in, not bolted on.
 - **Every backtest comes with an honesty check.** Bootstrap confidence intervals, multiple-testing corrections, and walk-forward validation ensure you know whether your Sharpe ratio is genuine or a statistical artefact.
+- **Results explain themselves.** The headline tools return results whose `explain()` says what the number means and what it does not, with the caveats the computation raised. Underneath they are still the dicts and dataclasses they were, so existing code is unaffected.
 - **Every chart follows Stephen Few's principles.** Maximum data-ink ratio, muted palette, direct labels, no chartjunk. Publication-ready by default.
 
 ---
 
 ## The QuantLite Score
 
-An open, versioned, verifiable rating for trading track records. Raw Sharpe ratios are trivially gamed: test fifty variants and publish the winner, start the chart at the bottom of a drawdown, sell tail risk and post a 92% win rate. The QuantLite Score rates a track record on the statistics that are hard to game — deflated Sharpe, bootstrap robustness, tail risk, consistency — and flags the classic manipulation patterns.
+An open, versioned, verifiable rating for trading track records. Raw Sharpe ratios are trivially gamed: test fifty variants and publish the winner, start the chart at the bottom of a drawdown, sell tail risk and post a 92% win rate. The QuantLite Score rates a track record on the statistics that are hard to game (deflated Sharpe, bootstrap robustness, tail risk, consistency) and flags the classic manipulation patterns.
 
 ```python
 from quantlite.score import compute_score, verify_artifact
@@ -48,7 +60,7 @@ payload = result.artifact.to_json()        # publish or store this
 assert verify_artifact(payload, returns)   # anyone can reproduce it bit for bit
 ```
 
-Every score ships as a portable artifact with a SHA-256 content hash. Same returns, same parameters, same library version: same score, bit for bit. The methodology (QLS-1.0) is open and frozen per version — see [the specification](docs/score.md).
+Every score ships as a portable artifact with a SHA-256 content hash. Same returns, same parameters, same library version: same score, bit for bit. The methodology (QLS-1.0) is open and frozen per version; see [the specification](docs/score.md).
 
 ---
 
@@ -74,7 +86,7 @@ The ensemble average says you are making money. The time average says you are go
 
 ### Fourth Quadrant Map
 
-Taleb's Fourth Quadrant: where payoffs are extreme and distributions are unknown. Know which quadrant your portfolio lives in before the market tells you.
+Taleb's Fourth Quadrant: where fat tails meet complex payoffs, and models fail. Returns can show the fat tails; the complexity of the payoff lives in the positions, options and leverage behind them.
 
 ![Fourth Quadrant Map](https://raw.githubusercontent.com/prasants/QuantLite/main/docs/images/fourth_quadrant_map.png)
 
@@ -84,11 +96,11 @@ You tested 50 strategies and picked the best. The Deflated Sharpe Ratio tells yo
 
 ![Deflated Sharpe](https://raw.githubusercontent.com/prasants/QuantLite/main/docs/images/deflated_sharpe.png)
 
-### Scenario Stress Heatmap
+### Historical Crises
 
-How does your portfolio fare under the GFC, COVID, the taper tantrum, and a dozen other crises? One glance.
+A 60/40 portfolio of SPY and TLT, replayed on real prices through every crisis since 2007. Its worst was not 2008 but 2022, when stocks and bonds fell together and the hedge failed.
 
-![Scenario Heatmap](https://raw.githubusercontent.com/prasants/QuantLite/main/examples/scenario_heatmap.png)
+![Historical Crises](https://raw.githubusercontent.com/prasants/QuantLite/main/docs/images/replay_summary.png)
 
 ### Copula Contours
 
@@ -116,7 +128,6 @@ Install only the data sources you need:
 pip install quantlite[yahoo]    # Yahoo Finance
 pip install quantlite[crypto]   # Cryptocurrency exchanges (CCXT)
 pip install quantlite[fred]     # FRED macroeconomic data
-pip install quantlite[plotly]   # Interactive Plotly charts
 pip install quantlite[all]      # Everything
 ```
 
@@ -172,10 +183,10 @@ print(f"1-in-100 loss:   {summary.return_level_100:.4f}")
 from quantlite.forensics import deflated_sharpe_ratio
 from quantlite.resample import bootstrap_sharpe_distribution
 
-# You tried 50 strategies and the best had Sharpe 1.8.
-# Is it real?
-dsr = deflated_sharpe_ratio(observed_sharpe=1.8, n_trials=50, n_obs=252)
-print(f"Probability Sharpe is genuine: {dsr:.2%}")
+# You tried 50 strategies and the best had an annualised Sharpe of 1.8
+# over a year of daily data. Is it real?
+dsr = deflated_sharpe_ratio(observed_sharpe=1.8, n_trials=50, n_obs=252, periods_per_year=252)
+print(f"Probability Sharpe is genuine: {dsr:.2%}")   # 31.62%: more likely luck than skill
 
 # Bootstrap confidence interval on the Sharpe ratio
 result = bootstrap_sharpe_distribution(returns, n_samples=2000, seed=42)
@@ -195,6 +206,7 @@ print(f"95% CI: [{result['ci_lower']:.2f}, {result['ci_upper']:.2f}]")
 | `quantlite.risk.gaussian` | `versus_gaussian`: your tail number beside what a normal model would have said, with the ratio and a plain-English `explain()` |
 | `quantlite.risk.evt` | GPD, GEV, Hill estimator, Peaks Over Threshold, return levels |
 | `quantlite.volatility` | Realised volatility (Parkinson, Garman-Klass, Rogers-Satchell, Yang-Zhang), GARCH, GJR-GARCH, and EGARCH with Student-t innovations by default |
+| `quantlite.volatility.fit_dcc` | Dynamic conditional correlation (Engle 2002) on Student-t GARCH marginals: correlation paths, crisis versus average correlation, portfolio volatility with today's correlations, and a test of whether correlations move at all |
 | `quantlite.distributions.fat_tails` | Student-t, Lévy stable, regime-switching GBM, Kou jump-diffusion |
 | `quantlite.metrics` | Annualised return, volatility, Sharpe, max drawdown |
 
@@ -231,8 +243,10 @@ print(f"95% CI: [{result['ci_lower']:.2f}, {result['ci_upper']:.2f}]")
 | Module | Description |
 |--------|-------------|
 | `quantlite.ergodicity` | Time-average vs ensemble-average growth, Kelly fraction, leverage effect |
+| `quantlite.ruin_check` | What leverage does to the path an investor lives: time-average growth, growth-optimal and zero-growth leverage, and the chance of ruin from a block bootstrap of your own returns, beside a normal model's answer |
 | `quantlite.antifragile` | Antifragility score, convexity, Fourth Quadrant, barbell allocation, Lindy |
 | `quantlite.scenarios` | Composable scenario engine, pre-built crisis library, shock propagation |
+| `quantlite.scenarios.replay` | Twelve historical crises with verified dates, replayed on your own data: return, worst fall, worst day, recovery, correlation before and during, across markets and time zones |
 
 ### Honest Backtesting
 
@@ -240,6 +254,7 @@ print(f"95% CI: [{result['ci_lower']:.2f}, {result['ci_upper']:.2f}]")
 |--------|-------------|
 | `quantlite.forensics` | Deflated Sharpe Ratio, Probabilistic Sharpe, haircut adjustments, minimum track record |
 | `quantlite.honesty_check` | One call, one verdict: PSR, deflated Sharpe with the luck benchmark, minimum track record, bootstrap interval, and PBO when the trials are supplied |
+| `quantlite.reference_check` | Reproduces 19 published results (deflated and probabilistic Sharpe, minimum track record, normal tail constants, Kelly, Parkinson) and shows the differences; `python -m quantlite.reference` for CI |
 | `quantlite.overfit` | CSCV/PBO, TrialTracker, multiple testing correction, walk-forward validation |
 | `quantlite.resample` | Block and stationary bootstrap, confidence intervals for Sharpe and drawdown |
 
@@ -319,10 +334,10 @@ Full documentation lives in the [`docs/`](docs/) directory:
 | [portfolio.md](docs/portfolio.md) | Portfolio optimisation and rebalancing |
 | [data.md](docs/data.md) | Data connectors |
 | [visualisation.md](docs/visualisation.md) | Stephen Few-themed charts |
-| [interactive_viz.md](docs/interactive_viz.md) | Plotly interactive charts |
 | [ergodicity.md](docs/ergodicity.md) | Ergodicity economics |
 | [antifragility.md](docs/antifragility.md) | Antifragility measurement |
 | [scenarios.md](docs/scenarios.md) | Scenario stress testing |
+| [historical_scenarios.md](docs/historical_scenarios.md) | Historical crises replayed on your data |
 | [forensics.md](docs/forensics.md) | Deflated Sharpe and strategy forensics |
 | [overfitting.md](docs/overfitting.md) | Overfitting detection |
 | [resampling.md](docs/resampling.md) | Bootstrap resampling |

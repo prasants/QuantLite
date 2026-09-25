@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
-from typing import Any
 
 import numpy as np
 
+from ..core.types import ResultDict
+
 __all__ = [
+    "BootstrapResult",
     "block_bootstrap",
     "stationary_bootstrap",
     "bootstrap_confidence_interval",
@@ -28,10 +30,12 @@ def block_bootstrap(
     n_samples: int = 1000,
     seed: int | None = None,
 ) -> np.ndarray:
-    """Non-overlapping block bootstrap preserving autocorrelation.
+    """Moving-block bootstrap preserving autocorrelation.
 
-    Resamples blocks of consecutive returns to generate synthetic
-    return series that preserve the serial dependence structure.
+    Resamples blocks of consecutive returns, each starting at a random
+    position (so blocks may overlap; Kunsch, 1989), to generate
+    synthetic return series that keep the serial dependence within each
+    block.
 
     Parameters
     ----------
@@ -123,6 +127,40 @@ def stationary_bootstrap(
     return result
 
 
+class BootstrapResult(ResultDict):
+    """A bootstrap confidence interval that explains itself.
+
+    A dict with ``point_estimate``, ``ci_lower``, ``ci_upper`` and
+    ``distribution`` (every resample's value), plus the settings that
+    produced them: ``confidence``, ``method``, ``block_size`` and
+    ``n_samples``.
+    """
+
+    def summary(self) -> str:
+        label = getattr(self, "_label", None) or "The statistic"
+        fmt = getattr(self, "_fmt", "{:.4g}")
+        method = "moving-block" if self.get("method") == "block" else "stationary"
+        size = self.get("block_size")
+        text = (
+            f"{label}: {fmt.format(self['point_estimate'])}, with a "
+            f"{self.get('confidence', 0.95):.0%} bootstrap interval of "
+            f"[{fmt.format(self['ci_lower'])}, {fmt.format(self['ci_upper'])}], from "
+            f"{int(self.get('n_samples', len(self['distribution']))):,} {method} resamples"
+        )
+        text += f" in blocks of {'about ' if method == 'stationary' else ''}{size}." if size else "."
+        low, high = self["ci_lower"], self["ci_upper"]
+        if getattr(self, "_zero_matters", False) and low < 0 < high:
+            text += " The interval includes zero: the data cannot rule out no effect at all."
+        return text
+
+
+def _labelled(result: BootstrapResult, label: str, fmt: str, zero_matters: bool) -> BootstrapResult:
+    object.__setattr__(result, "_label", label)
+    object.__setattr__(result, "_fmt", fmt)
+    object.__setattr__(result, "_zero_matters", zero_matters)
+    return result
+
+
 def bootstrap_confidence_interval(
     returns: np.ndarray | Sequence[float],
     metric_fn: Callable[[np.ndarray], float],
@@ -131,7 +169,7 @@ def bootstrap_confidence_interval(
     method: str = "block",
     block_size: int | None = None,
     seed: int | None = None,
-) -> dict[str, Any]:
+) -> BootstrapResult:
     """Confidence interval for any metric via bootstrap.
 
     Parameters
@@ -153,15 +191,31 @@ def bootstrap_confidence_interval(
 
     Returns
     -------
-    dict
-        Dictionary with keys:
+    BootstrapResult
+        A dict with keys:
 
         - ``point_estimate``: metric computed on original returns.
         - ``ci_lower``: lower bound of confidence interval.
         - ``ci_upper``: upper bound of confidence interval.
         - ``distribution``: array of bootstrap metric values.
+        - ``confidence``, ``method``, ``block_size``, ``n_samples``: the
+          settings used.
+
+    Raises
+    ------
+    ValueError
+        On an unknown method, a confidence outside (0, 1), fewer than one
+        sample, or returns that contain NaN or infinite values.
     """
+    if method not in ("block", "stationary"):
+        raise ValueError(f"method must be 'block' or 'stationary', got {method!r}.")
+    if not 0.0 < confidence < 1.0:
+        raise ValueError(f"confidence must lie strictly between 0 and 1, got {confidence!r}.")
+    if n_samples < 1:
+        raise ValueError(f"n_samples must be at least 1, got {n_samples!r}.")
     ret = np.asarray(returns, dtype=float)
+    if not np.isfinite(ret).all():
+        raise ValueError("returns contain NaN or infinite values; drop or fill them first.")
     if block_size is None:
         block_size = max(1, int(math.sqrt(len(ret))))
 
@@ -177,21 +231,32 @@ def bootstrap_confidence_interval(
     ci_lower = float(np.percentile(distribution, 100 * alpha / 2))
     ci_upper = float(np.percentile(distribution, 100 * (1 - alpha / 2)))
 
-    return {
-        "point_estimate": point_estimate,
-        "ci_lower": ci_lower,
-        "ci_upper": ci_upper,
-        "distribution": distribution,
-    }
+    name = getattr(metric_fn, "__name__", "")
+    label = "The statistic" if name in ("", "<lambda>") else name.replace("_", " ").strip().capitalize()
+    return _labelled(
+        BootstrapResult(
+            point_estimate=point_estimate,
+            ci_lower=ci_lower,
+            ci_upper=ci_upper,
+            distribution=distribution,
+            confidence=confidence,
+            method=method,
+            block_size=int(block_size),
+            n_samples=int(n_samples),
+        ),
+        label, "{:.4g}", zero_matters=False,
+    )
 
 
-def _sharpe(returns: np.ndarray) -> float:
+def _sharpe(returns: np.ndarray, freq: int = 252) -> float:
     """Compute annualised Sharpe ratio from a returns array.
 
     Parameters
     ----------
     returns : numpy.ndarray
         Array of returns.
+    freq : int
+        Periods per year.
 
     Returns
     -------
@@ -203,7 +268,7 @@ def _sharpe(returns: np.ndarray) -> float:
     std = float(np.std(returns, ddof=1))
     if std < 1e-15:
         return 0.0
-    return float(np.mean(returns) / std * math.sqrt(252))
+    return float(np.mean(returns) / std * math.sqrt(freq))
 
 
 def _max_drawdown(returns: np.ndarray) -> float:
@@ -220,7 +285,7 @@ def _max_drawdown(returns: np.ndarray) -> float:
         Maximum drawdown as a positive fraction.
     """
     cumret = np.cumprod(1.0 + returns)
-    peak = np.maximum.accumulate(cumret)
+    peak = np.maximum(np.maximum.accumulate(cumret), 1.0)
     dd = (peak - cumret) / peak
     return float(np.max(dd)) if len(dd) > 0 else 0.0
 
@@ -230,7 +295,10 @@ def bootstrap_sharpe_distribution(
     n_samples: int = 1000,
     block_size: int | None = None,
     seed: int | None = None,
-) -> dict[str, Any]:
+    *,
+    freq: int = 252,
+    confidence: float = 0.95,
+) -> BootstrapResult:
     """Bootstrap confidence interval for the Sharpe ratio.
 
     Convenience wrapper around ``bootstrap_confidence_interval`` using
@@ -246,16 +314,22 @@ def bootstrap_sharpe_distribution(
         Block size for block bootstrap.
     seed : int, optional
         Random seed for reproducibility.
+    freq : int
+        Periods per year, for annualising (252 daily, 52 weekly, 12
+        monthly). Earlier versions assumed daily data.
+    confidence : float
+        Confidence level (default 0.95).
 
     Returns
     -------
-    dict
+    BootstrapResult
         Same structure as ``bootstrap_confidence_interval``.
     """
-    return bootstrap_confidence_interval(
-        returns, _sharpe, n_samples=n_samples,
+    result = bootstrap_confidence_interval(
+        returns, lambda r: _sharpe(r, freq), n_samples=n_samples, confidence=confidence,
         block_size=block_size, seed=seed,
     )
+    return _labelled(result, "Sharpe ratio (annualised)", "{:.2f}", zero_matters=True)
 
 
 def bootstrap_drawdown_distribution(
@@ -263,7 +337,9 @@ def bootstrap_drawdown_distribution(
     n_samples: int = 1000,
     block_size: int | None = None,
     seed: int | None = None,
-) -> dict[str, Any]:
+    *,
+    confidence: float = 0.95,
+) -> BootstrapResult:
     """Bootstrap confidence interval for maximum drawdown.
 
     Convenience wrapper around ``bootstrap_confidence_interval`` using
@@ -279,13 +355,17 @@ def bootstrap_drawdown_distribution(
         Block size for block bootstrap.
     seed : int, optional
         Random seed for reproducibility.
+    confidence : float
+        Confidence level (default 0.95).
 
     Returns
     -------
-    dict
-        Same structure as ``bootstrap_confidence_interval``.
+    BootstrapResult
+        Same structure as ``bootstrap_confidence_interval``. Drawdowns are
+        positive fractions.
     """
-    return bootstrap_confidence_interval(
-        returns, _max_drawdown, n_samples=n_samples,
+    result = bootstrap_confidence_interval(
+        returns, _max_drawdown, n_samples=n_samples, confidence=confidence,
         block_size=block_size, seed=seed,
     )
+    return _labelled(result, "Maximum drawdown", "{:.1%}", zero_matters=False)

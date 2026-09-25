@@ -55,7 +55,7 @@ def hierarchical_cluster(
     # Convert distance matrix to condensed form
     n = dist.shape[0]
     condensed = dist[np.triu_indices(n, k=1)]
-    return linkage(condensed, method=method)
+    return np.asarray(linkage(condensed, method=method))
 
 
 def quasi_diagonalise(

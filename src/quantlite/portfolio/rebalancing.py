@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -55,7 +56,7 @@ def _drift_weights(
     total = new_values.sum()
     if total < 1e-12:
         return current_weights
-    return new_values / total
+    return np.asarray(new_values / total)
 
 
 def _run_rebalance_loop(
@@ -77,7 +78,7 @@ def _run_rebalance_loop(
     """
     names = list(returns_df.columns)
     n_assets = len(names)
-    dates = returns_df.index
+    dates = cast(pd.DatetimeIndex, returns_df.index)
     n_periods = len(dates)
 
     weights_history = np.zeros((n_periods, n_assets))
@@ -88,7 +89,7 @@ def _run_rebalance_loop(
     current_weights = np.zeros(n_assets)
 
     for i in range(n_periods):
-        returns_row = returns_df.iloc[i].values
+        returns_row = returns_df.iloc[i].to_numpy(dtype=float)
 
         if i == 0 or should_rebalance(i, dates, current_weights, regime_labels):
             target = weights_func(returns_df.iloc[:i + 1] if i > 0 else returns_df.iloc[:1])
@@ -192,7 +193,7 @@ def rebalance_threshold(
         if last_target is None:
             return True
         drift = np.max(np.abs(current_weights - last_target))
-        return drift > threshold
+        return bool(drift > threshold)
 
     original_func = weights_func
 

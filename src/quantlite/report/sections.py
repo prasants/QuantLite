@@ -46,7 +46,7 @@ def _returns_from_portfolio(portfolio_value: pd.Series) -> np.ndarray:
     vals = np.asarray(portfolio_value, dtype=float)
     if len(vals) < 2:
         return np.array([], dtype=float)
-    return vals[1:] / vals[:-1] - 1
+    return np.asarray(vals[1:] / vals[:-1] - 1)
 
 
 def _fmt_pct(value: float) -> str:
@@ -356,8 +356,8 @@ def monthly_returns_section(
 
     # Build pivot table
     monthly_df = pd.DataFrame({
-        "year": monthly.index.year,
-        "month": monthly.index.month,
+        "year": pd.DatetimeIndex(monthly.index).year,
+        "month": pd.DatetimeIndex(monthly.index).month,
         "return": monthly.values,
     })
     pivot = monthly_df.pivot_table(
@@ -506,30 +506,80 @@ def regime_section(
 
 
 def factor_section(title: str = "Factor Exposure") -> str:
-    """Generate a placeholder factor exposure section.
+    """A factor exposure section, which needs data a tearsheet is not given.
+
+    Not part of the default tearsheet. Factor exposure is a regression of
+    the portfolio's returns on factor returns, and a backtest result
+    carries only the former.
 
     Args:
         title: Section heading.
 
     Returns:
-        HTML string for the factor section placeholder.
+        HTML string saying where to compute factor exposure.
     """
     return f"""<div class="section" id="factors">
 <h2>{title}</h2>
-<p class="placeholder">Factor analysis available in v0.8.</p>
+<p class="placeholder">Factor exposure needs factor returns alongside the portfolio's, which a
+tearsheet is not given. Compute it with <code>quantlite.factors</code> and the factor data of your choice.</p>
 </div>"""
 
 
-def stress_section(title: str = "Stress Tests") -> str:
-    """Generate a placeholder stress test section.
+def stress_section(title: str = "Historical Crises", portfolio_value: pd.Series | None = None) -> str:
+    """The portfolio replayed through every historical crisis its dates cover.
+
+    Uses :func:`quantlite.scenarios.replay_all` on the portfolio's own
+    returns: for each catalogued crisis inside the backtest, the return
+    over the window, the worst fall within it, and how long recovery
+    took. A backtest that covers no crisis says so.
 
     Args:
         title: Section heading.
+        portfolio_value: Time series of portfolio values with a
+            DatetimeIndex.
 
     Returns:
-        HTML string for the stress test section placeholder.
+        HTML string for the section.
     """
-    return f"""<div class="section" id="stress">
+    import html as _html
+
+    from ..scenarios import replay_all
+
+    def wrap(body: str) -> str:
+        return f"""<div class="section" id="stress">
 <h2>{title}</h2>
-<p class="placeholder">Stress testing scenarios available in v0.6.</p>
+{body}
 </div>"""
+
+    if portfolio_value is None:
+        return wrap("<p>Pass the portfolio's value series to replay it through historical crises.</p>")
+    values = pd.Series(portfolio_value).astype(float)
+    if not isinstance(values.index, pd.DatetimeIndex):
+        return wrap("<p>The backtest has no dates, so it cannot be placed in history.</p>")
+    returns = values.pct_change().iloc[1:].rename("portfolio")
+    try:
+        summary = replay_all(returns)
+    except (TypeError, ValueError) as exc:
+        return wrap(f"<p>The crises could not be replayed: {_html.escape(str(exc))}</p>")
+    text = f"<p>{_html.escape(summary.summary())}</p>"
+    if not summary.replays:
+        return wrap(text)
+
+    from ..viz.scenarios import plot_replay_summary
+
+    rows = ""
+    for r in summary.replays:
+        rec = "not yet" if r.recovery_date is None and r.portfolio_return < 0 else f"{r.recovery_days} days"
+        rows += (
+            f"<tr><td>{_html.escape(r.scenario.name)}</td>"
+            f"<td>{r.scenario.start_date.date()} to {r.scenario.end_date.date()}</td>"
+            f"<td>{_fmt_pct(r.portfolio_return)}</td><td>{_fmt_pct(r.max_drawdown)}</td>"
+            f"<td>{rec}</td></tr>\n"
+        )
+    table = f"""<table class="metrics-table">
+<thead><tr><th>Crisis</th><th>Window</th><th>Return</th><th>Worst fall</th><th>Recovered after</th></tr></thead>
+<tbody>
+{rows}</tbody>
+</table>"""
+    fig, _ = plot_replay_summary(summary, figsize=(8, 0.42 * len(summary.replays) + 1.3))
+    return wrap(f"{text}\n{_make_chart_img(fig)}\n{table}")

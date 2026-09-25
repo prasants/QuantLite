@@ -300,8 +300,8 @@ def plot_bl_frontier(
     fig, ax = plt.subplots(figsize=(12, 6))
 
     # Compute simple frontier via random portfolios
-    mu = returns_df.mean().values * 252
-    cov = returns_df.cov().values * 252
+    mu = returns_df.mean().to_numpy(dtype=float) * 252
+    cov = returns_df.cov().to_numpy(dtype=float) * 252
     n_assets = len(mu)
 
     risks, rets = [], []

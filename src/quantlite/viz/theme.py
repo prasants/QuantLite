@@ -7,16 +7,18 @@ only in light grey, small multiples over busy charts.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal, overload
 
 import matplotlib as mpl
 import matplotlib.pyplot as plt
+import numpy as np
 from cycler import cycler
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
 __all__ = [
     "FEW_PALETTE",
+    "require_matplotlib",
     "apply_few_theme",
     "few_figure",
     "direct_label",
@@ -45,6 +47,21 @@ _FEW_CYCLE = [
     FEW_PALETTE["grey_mid"],
 ]
 
+
+
+def require_matplotlib(backend: str) -> None:
+    """Refuse any chart backend other than matplotlib, and say why.
+
+    The Plotly backend was removed in QuantLite 1.12. Every chart it
+    offered has a matplotlib equivalent. The ``backend`` parameter stays
+    so code that passes ``backend="matplotlib"`` keeps working.
+    """
+    if backend != "matplotlib":
+        raise ValueError(
+            f"backend={backend!r} is not available: the Plotly backend was removed in "
+            "QuantLite 1.12, and every chart is drawn with matplotlib. Omit backend or "
+            "pass 'matplotlib'."
+        )
 
 def apply_few_theme() -> None:
     """Apply the Stephen Few theme globally to matplotlib.
@@ -90,12 +107,30 @@ def apply_few_theme() -> None:
     })
 
 
+@overload
+def few_figure(
+    nrows: Literal[1] = 1,
+    ncols: Literal[1] = 1,
+    figsize: tuple[float, float] | None = None,
+    **kwargs: Any,
+) -> tuple[Figure, Axes]: ...
+
+
+@overload
 def few_figure(
     nrows: int = 1,
     ncols: int = 1,
     figsize: tuple[float, float] | None = None,
     **kwargs: Any,
-) -> tuple[Figure, Axes | list[Axes]]:
+) -> tuple[Figure, np.ndarray]: ...
+
+
+def few_figure(
+    nrows: int = 1,
+    ncols: int = 1,
+    figsize: tuple[float, float] | None = None,
+    **kwargs: Any,
+) -> tuple[Figure, Axes | np.ndarray]:
     """Create a figure with the Few theme applied.
 
     Convenience wrapper around ``plt.subplots`` that ensures the
@@ -109,7 +144,8 @@ def few_figure(
         **kwargs: Passed to ``plt.subplots``.
 
     Returns:
-        Tuple of (Figure, Axes or array of Axes).
+        Tuple of (Figure, Axes) for a single subplot, or (Figure, ndarray
+        of Axes) for a grid, exactly as ``plt.subplots`` returns them.
     """
     apply_few_theme()
 
@@ -216,6 +252,7 @@ def bullet_graph(
     ax.axvline(x=target, color=FEW_PALETTE["grey_dark"], linewidth=2, ymin=0.2, ymax=0.8)
 
     ax.set_xlim(0, max_range * 1.05)
+    ax.yaxis.grid(False)
     ax.set_yticks([0])
     ax.set_yticklabels([label])
     ax.spines["top"].set_visible(False)

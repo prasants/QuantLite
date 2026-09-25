@@ -298,11 +298,17 @@ print(monthly)
 # Rolling Sharpe, volatility, drawdown
 rolling = rolling_metrics(result, window=63)
 
-# Trade-level statistics
-trades = trade_analysis(result)
-print(f"Win rate: {trades['win_rate']:.1%}")
-print(f"Total cost: {trades['total_cost']:.2f}")
+# Trade-level statistics: pass the prices the backtest ran on
+trades = trade_analysis(result, prices_df)
+print(trades.explain())
 ```
+
+Each trade that leaves a non-zero weight opens a position, held until the
+next trade in that asset. Its profit is what the weight earned meanwhile,
+less the trade's cost, and the positions' profits add up to the
+backtest's. Before 1.12, a trade's "profit" was its change in weight, so
+every purchase counted as a win; without `prices` those numbers are still
+returned, with a warning.
 
 ### Regime-Aware Backtesting
 

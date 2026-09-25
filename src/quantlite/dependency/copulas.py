@@ -125,7 +125,7 @@ class BaseCopula(ABC):
     def bic(self, data: np.ndarray) -> float:
         """Bayesian Information Criterion."""
         n = data.shape[0]
-        return self.n_params() * np.log(n) - 2 * self.log_likelihood(data)
+        return float(self.n_params() * np.log(n) - 2 * self.log_likelihood(data))
 
 
 class GaussianCopula(BaseCopula):
@@ -162,7 +162,7 @@ class GaussianCopula(BaseCopula):
         rng = np.random.default_rng(rng_seed)
         cov = np.array([[1.0, self.rho], [self.rho, 1.0]])
         z = rng.multivariate_normal([0, 0], cov, size=n)
-        return stats.norm.cdf(z)
+        return np.asarray(stats.norm.cdf(z))
 
     def log_likelihood(self, data: np.ndarray) -> float:
         """Log-likelihood of the Gaussian copula density.
@@ -250,7 +250,7 @@ class StudentTCopula(BaseCopula):
             # Subtract marginal t densities
             ll -= np.sum(stats.t.logpdf(z[:, 0], df=nu))
             ll -= np.sum(stats.t.logpdf(z[:, 1], df=nu))
-            return -ll
+            return float(-ll)
 
         result = optimize.minimize_scalar(neg_ll, bounds=(np.log(2.1), np.log(100)), method="bounded")
         self.nu = float(np.exp(result.x))
@@ -270,7 +270,7 @@ class StudentTCopula(BaseCopula):
         z = rng.multivariate_normal([0, 0], cov, size=n)
         chi2 = rng.chisquare(df=self.nu, size=n)
         t_samples = z / np.sqrt(chi2[:, np.newaxis] / self.nu)
-        return stats.t.cdf(t_samples, df=self.nu)
+        return np.asarray(stats.t.cdf(t_samples, df=self.nu))
 
     def log_likelihood(self, data: np.ndarray) -> float:
         """Log-likelihood of the Student-t copula density.
@@ -533,7 +533,7 @@ class FrankCopula(BaseCopula):
                 return 1.0
             from scipy.integrate import quad
             result, _ = quad(lambda x: x / (np.exp(x) - 1), 0, t)
-            return result / t
+            return float(result / t)
 
         def tau_from_theta(t: float) -> float:
             if abs(t) < 1e-10:

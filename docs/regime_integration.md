@@ -111,8 +111,16 @@ Backtest with different weight sets applied per regime.
 | `regimes` | array-like | required | Regime labels |
 | `rebalance` | str | "monthly" | "daily", "weekly", or "monthly" |
 | `initial_capital` | float | 10000.0 | Starting value |
+| `lag` | int | 1 | Periods between a regime label and the returns its weights earn |
 
-**Returns:** Dictionary with `equity_curve` (Series), `regime_attribution` (dict), `total_return` (float), and `weights_history` (list).
+**Returns:** a dict, which also explains itself, with `equity_curve` (Series), `regime_attribution` (dict), `total_return` (float, in percent), `weights_history` (list) and `lag`.
+
+A regime label is known only at the end of its period, so by default the
+weights chosen from it earn the next period's return. Before 1.12 they
+earned the same period's, which is look-ahead: with labels that merely
+mark down days, a buy-and-hold loss of 28% became a gain of 4,011%. Pass
+`lag=0` only for regimes known before the period begins, such as
+calendar effects.
 
 ## Reporting
 

@@ -33,7 +33,7 @@ print(f"Time-average growth: {g:.4f}")
 |------|------|-------------|
 | `returns` | array-like | Simple period returns (e.g. 0.05 for 5%) |
 
-**Returns:** `float` — Geometric mean growth rate per period.
+**Returns:** `float`. Geometric mean growth rate per period.
 
 ---
 
@@ -54,7 +54,7 @@ print(f"Ensemble average: {ea:.4f}")
 |------|------|-------------|
 | `returns` | array-like | Simple period returns |
 
-**Returns:** `float` — Arithmetic mean return per period.
+**Returns:** `float`. Arithmetic mean return per period.
 
 ---
 
@@ -76,7 +76,7 @@ print(f"Ergodicity gap: {gap:.4f}")
 |------|------|-------------|
 | `returns` | array-like | Simple period returns |
 
-**Returns:** `float` — `ensemble_average - time_average`. Positive means non-ergodic danger.
+**Returns:** `float`, equal to `ensemble_average - time_average`. Positive means non-ergodic danger.
 
 ---
 
@@ -98,10 +98,10 @@ print(f"Optimal Kelly fraction: {f:.2f}")
 
 | Name | Type | Default | Description |
 |------|------|---------|-------------|
-| `returns` | array-like | — | Simple period returns |
+| `returns` | array-like | required | Simple period returns |
 | `risk_free` | float | 0.0 | Risk-free rate per period |
 
-**Returns:** `float` — Optimal fraction of capital to deploy. Can be < 0 (short) or > 1 (leveraged).
+**Returns:** `float`. Optimal fraction of capital to deploy. Can be < 0 (short) or > 1 (leveraged).
 
 ![Kelly Fraction Shrinks as Volatility Rises](images/kelly_sensitivity.png)
 
@@ -124,10 +124,10 @@ for lev, growth in result.items():
 
 | Name | Type | Default | Description |
 |------|------|---------|-------------|
-| `returns` | array-like | — | Simple period returns of the underlying |
+| `returns` | array-like | required | Simple period returns of the underlying |
 | `leverages` | list of float | `[1, 2, 3, 5]` | Leverage multiples to evaluate |
 
-**Returns:** `dict[float, float]` — Mapping of leverage multiple to time-average growth rate. Returns -1.0 for any leverage that would wipe out capital.
+**Returns:** `dict[float, float]`. Mapping of leverage multiple to time-average growth rate. Returns -1.0 for any leverage that would wipe out capital.
 
 ![Leverage vs Time-Average Growth](images/ergodicity_leverage.png)
 

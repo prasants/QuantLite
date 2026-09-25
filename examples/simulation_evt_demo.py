@@ -18,7 +18,7 @@ from quantlite.simulation.evt_simulation import (
     historical_bootstrap_evt,
     scenario_fan,
 )
-from quantlite.viz.theme import FEW_PALETTE, apply_few_theme, direct_label
+from quantlite.viz.theme import FEW_PALETTE, apply_few_theme
 
 apply_few_theme()
 

@@ -44,7 +44,7 @@ def run_monte_carlo_sims(
 
     results: list[dict[str, Any]] = []
     base_index = price_data.index
-    base_values = price_data.values.astype(float)
+    base_values = price_data.to_numpy(dtype=float)
 
     for _ in range(n_sims):
         if mode == "perturb":

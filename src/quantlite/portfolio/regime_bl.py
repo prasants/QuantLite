@@ -125,8 +125,8 @@ def _optimal_weights_from_posterior(
     Returns:
         Dictionary of asset weights.
     """
-    cov_inv = np.linalg.inv(posterior_cov.values)
-    w = (1.0 / risk_aversion) * cov_inv @ posterior_mu.values
+    cov_inv = np.linalg.inv(posterior_cov.to_numpy(dtype=float))
+    w = (1.0 / risk_aversion) * cov_inv @ posterior_mu.to_numpy(dtype=float)
 
     if long_only:
         w = np.maximum(w, 0.0)

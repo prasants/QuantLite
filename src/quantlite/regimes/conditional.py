@@ -11,6 +11,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ..core.types import ResultDict
 from ..risk.metrics import cvar, sortino_ratio, value_at_risk
 
 __all__ = [
@@ -64,9 +65,29 @@ def conditional_metrics(
     return result
 
 
+class RegimeRiskResult(ResultDict):
+    """The result of :func:`regime_transition_risk`, which explains itself."""
+
+    def summary(self) -> str:
+        calm, crisis = self["calm_regime"], self["crisis_regime"]
+        d = self["expected_durations"]
+        within = self.get("calm_to_crisis_within", {})
+        text = (
+            f"From the calm regime ({calm}), the chance of moving straight to the crisis regime "
+            f"({crisis}) in one period is {self['calm_to_crisis_prob']:.1%}"
+        )
+        if within:
+            parts = ", ".join(f"{p:.0%} within {k}" for k, p in within.items())
+            text += f"; of reaching it at some point, {parts}"
+        return text + (
+            f". Regimes last {d[calm]:.1f} periods on average when calm and {d[crisis]:.1f} "
+            "in crisis."
+        )
+
+
 def regime_transition_risk(
     model: Any,
-) -> dict[str, Any]:
+) -> RegimeRiskResult:
     """Compute regime transition risk measures.
 
     Calculates the probability of transitioning from the calmest
@@ -77,8 +98,11 @@ def regime_transition_risk(
         model: A ``RegimeModel`` from ``quantlite.regimes.hmm``.
 
     Returns:
-        Dict with ``"calm_to_crisis_prob"``, ``"expected_durations"``,
-        and ``"crisis_regime"`` keys.
+        A dict, which also explains itself, with ``"calm_to_crisis_prob"``
+        (in one step), ``"calm_to_crisis_within"`` (the chance of reaching
+        the crisis regime at some point within 5, 21 and 63 steps),
+        ``"expected_durations"``, ``"crisis_regime"`` and
+        ``"calm_regime"``.
     """
     trans = model.transition_matrix
     n = model.n_regimes
@@ -93,12 +117,20 @@ def regime_transition_risk(
         p_stay = trans[i, i]
         durations[i] = 1.0 / (1.0 - p_stay) if p_stay < 1.0 else float("inf")
 
-    return {
-        "calm_to_crisis_prob": float(trans[calm_regime, crisis_regime]),
-        "expected_durations": durations,
-        "crisis_regime": crisis_regime,
-        "calm_regime": calm_regime,
+    absorbing = np.array(trans, dtype=float).copy()
+    absorbing[crisis_regime] = 0.0
+    absorbing[crisis_regime, crisis_regime] = 1.0
+    within = {
+        k: float(np.linalg.matrix_power(absorbing, k)[calm_regime, crisis_regime]) for k in (5, 21, 63)
     }
+
+    return RegimeRiskResult(
+        calm_to_crisis_prob=float(trans[calm_regime, crisis_regime]),
+        expected_durations=durations,
+        crisis_regime=crisis_regime,
+        calm_regime=calm_regime,
+        calm_to_crisis_within=within,
+    )
 
 
 def conditional_correlation(

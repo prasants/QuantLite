@@ -149,11 +149,25 @@ print(stress_corr)
 
 # Statistical test for correlation breakdown
 test = correlation_breakdown_test(returns_df, threshold_percentile=25)
-print(f"Calm correlation:   {test['calm_corr']:.3f}")
-print(f"Stress correlation: {test['stress_corr']:.3f}")
-print(f"Test statistic:     {test['test_statistic']:.2f}")
-print(f"p-value:            {test['p_value']:.4f}")
+print(test.explain())
 ```
+
+Comparing correlation on bad days with correlation on the rest is not
+the test it looks like. Choosing days by portfolio losses changes
+measured correlation by itself: with correlation held constant, the
+worst days show much lower correlation than the others (Boyer, Gibson
+and Loretan, 1999; Forbes and Rigobon, 2002). So the test compares the
+observed gap with the gap the same selection produces in data simulated
+from a normal distribution with the sample's own correlation. A
+significant positive excess means the assets fall together more than a
+normal covariance matrix implies, whether because correlation rises in
+stress or because the tails are joined; fat-tailed data show some of this
+even with a constant correlation matrix, which is exactly the risk a
+normal model misses.
+
+Before 1.12 the test ignored the selection effect. With correlation held
+constant it rejected at the 5% level between 82% and 100% of the time,
+and reported correlation falling in stress when nothing had changed.
 
 ### Rank Correlation
 

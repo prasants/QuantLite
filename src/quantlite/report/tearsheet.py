@@ -38,7 +38,7 @@ _SECTION_MAP: dict[str, str] = {
 
 _DEFAULT_SECTIONS = [
     "summary", "risk", "drawdown", "monthly",
-    "rolling", "regimes", "factors", "stress",
+    "rolling", "regimes", "stress",
 ]
 
 
@@ -59,7 +59,10 @@ def tearsheet(
         backtest_result: A BacktestResult object with ``portfolio_value``
             and optionally ``regime_labels`` attributes.
         save: Output file path. Use ``.html`` for HTML or ``.pdf`` for PDF.
-        sections: List of section names to include. Defaults to all sections.
+        sections: List of section names to include. Defaults to every
+            section except ``"factors"``, which needs factor returns a
+            backtest result does not carry. ``"stress"`` replays the
+            portfolio through the historical crises its dates cover.
         title: Report title displayed at the top.
         commentary: Optional commentary paragraph.
 
@@ -99,7 +102,7 @@ def tearsheet(
         elif name == "factors":
             section_html.append(factor_section())
         elif name == "stress":
-            section_html.append(stress_section())
+            section_html.append(stress_section(portfolio_value=portfolio_value))
 
     html_content = render_html(
         section_html, title=title, commentary=commentary

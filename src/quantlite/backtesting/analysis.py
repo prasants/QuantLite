@@ -6,10 +6,14 @@ suitable for display and further analysis.
 
 from __future__ import annotations
 
+import math
+import warnings
 from typing import Any
 
 import numpy as np
 import pandas as pd
+
+from ..core.types import ResultDict
 
 __all__ = [
     "performance_summary",
@@ -128,53 +132,147 @@ def rolling_metrics(
     })
 
 
-def trade_analysis(result: Any) -> dict[str, float]:
-    """Analyse trade-level statistics.
+class TradeAnalysis(ResultDict):
+    """The result of :func:`trade_analysis`, which explains itself."""
+
+    def summary(self) -> str:
+        n = int(self.get("n_trades", 0))
+        if n == 0:
+            return "No trades were made."
+        text = (
+            f"{n:,} trades, with turnover of {self['turnover']:.2f} (the sum of absolute weight "
+            f"changes) and costs of {self['total_cost']:,.2f} in total, {self['avg_trade_cost']:,.2f} "
+            "per trade."
+        )
+        if not self.get("pnl_measured", False):
+            return text + (
+                " Win rate and profit factor need the prices the backtest ran on; pass "
+                "prices=... to measure them."
+            )
+        positions = int(self["n_positions"])
+        if positions == 0:
+            return text + " No trade opened a position, so there is no profit or loss to measure."
+        pf = self["profit_factor"]
+        pf_text = "no losing positions" if math.isinf(pf) else f"a profit factor of {pf:.2f}"
+        return text + (
+            f" Of the {positions:,} positions those trades opened, {self['win_rate']:.0%} made money "
+            f"net of costs: the average winner made {self['avg_win']:,.2f}, the average loser lost "
+            f"{-self['avg_loss']:,.2f}, and {pf_text}."
+        )
+
+
+def trade_analysis(result: Any, prices: pd.DataFrame | None = None) -> TradeAnalysis:
+    """Trade statistics: turnover and costs, and with prices, profit per position.
+
+    Each trade that leaves a non-zero weight opens a position, held until
+    the next trade in the same asset (or the end). Its profit is what that
+    weight earned in the meantime, in the backtest's own accounting,
+    less the trade's cost. A position wins if that is positive.
 
     Args:
         result: A ``BacktestResult`` from the backtesting engine.
+        prices: The price DataFrame the backtest ran on. Needed for
+            profit per position; without it, only turnover and costs are
+            measured.
 
     Returns:
-        Dict with win_rate, avg_win, avg_loss, profit_factor,
-        avg_trade_cost, and total_cost.
+        A dict, which also explains itself, with keys:
+        ``win_rate``, ``avg_win``, ``avg_loss``, ``profit_factor``
+        (gross profit of winners over gross loss of losers), in currency
+        units when ``prices`` is given; ``avg_trade_cost``, ``total_cost``,
+        ``n_trades``, ``n_positions``, ``turnover`` and ``pnl_measured``.
+
+    Raises:
+        ValueError: If ``prices`` does not match the backtest's dates and
+            assets.
+
+    Notes:
+        Before QuantLite 1.12 the profit of a trade was taken to be its
+        change in weight, so every purchase counted as a win and every
+        sale as a loss: ``win_rate`` was the share of trades that bought.
+        Without ``prices`` those numbers are still returned, with a
+        warning, and will be removed.
     """
     trades = result.trades
-    if not trades:
-        return {
-            "win_rate": 0.0,
-            "avg_win": 0.0,
-            "avg_loss": 0.0,
-            "profit_factor": 0.0,
-            "avg_trade_cost": 0.0,
-            "total_cost": 0.0,
-        }
-
-    # Compute P&L per trade from weight changes
-    pnls: list[float] = []
-    costs: list[float] = []
-    for trade in trades:
-        delta_w = trade["new_weight"] - trade["old_weight"]
-        pnls.append(delta_w)  # proxy: positive delta = going long
-        costs.append(trade.get("cost", 0.0))
-
-    wins = [p for p in pnls if p > 0]
-    losses = [p for p in pnls if p < 0]
-
-    win_rate = len(wins) / len(pnls) if pnls else 0.0
-    avg_win = float(np.mean(wins)) if wins else 0.0
-    avg_loss = float(np.mean(losses)) if losses else 0.0
-    gross_wins = sum(wins) if wins else 0.0
-    gross_losses = abs(sum(losses)) if losses else 0.0
-    profit_factor = gross_wins / gross_losses if gross_losses > 0 else float("inf")
-
-    return {
-        "win_rate": win_rate,
-        "avg_win": avg_win,
-        "avg_loss": avg_loss,
-        "profit_factor": profit_factor,
-        "avg_trade_cost": float(np.mean(costs)),
-        "total_cost": float(np.sum(costs)),
+    base: dict[str, Any] = {
+        "win_rate": 0.0, "avg_win": 0.0, "avg_loss": 0.0, "profit_factor": 0.0,
+        "avg_trade_cost": 0.0, "total_cost": 0.0,
+        "n_trades": 0, "n_positions": 0, "turnover": 0.0, "pnl_measured": prices is not None,
     }
+    if not trades:
+        return TradeAnalysis(base)
+
+    costs = np.array([float(tr.get("cost", 0.0)) for tr in trades])
+    deltas = np.array([float(tr["new_weight"]) - float(tr["old_weight"]) for tr in trades])
+    base.update(
+        avg_trade_cost=float(np.mean(costs)),
+        total_cost=float(np.sum(costs)),
+        n_trades=len(trades),
+        turnover=float(np.sum(np.abs(deltas))),
+    )
+
+    if prices is None:
+        warnings.warn(
+            "Without prices, trade_analysis's win_rate, avg_win, avg_loss and profit_factor "
+            "treat a trade's change in weight as its profit, so buying counts as winning. Pass "
+            "the prices the backtest ran on to measure real profit per position; the old "
+            "numbers will be removed.",
+            FutureWarning,
+            stacklevel=2,
+        )
+        wins = deltas[deltas > 0]
+        losses = deltas[deltas < 0]
+        gross_losses = float(abs(losses.sum()))
+        base.update(
+            win_rate=float(len(wins) / len(deltas)),
+            avg_win=float(wins.mean()) if wins.size else 0.0,
+            avg_loss=float(losses.mean()) if losses.size else 0.0,
+            profit_factor=float(wins.sum()) / gross_losses if gross_losses > 0 else float("inf"),
+        )
+        return TradeAnalysis(base)
+
+    pv = result.portfolio_value
+    weights = result.weights_over_time
+    px = pd.DataFrame(prices).sort_index()
+    if len(px) != len(pv) or not px.index.equals(pd.Index(pv.index)):
+        raise ValueError("prices must have the same dates as the backtest, in order.")
+    missing = sorted(set(weights.columns) - set(px.columns))
+    if missing:
+        raise ValueError(f"prices lack assets the backtest traded: {missing}.")
+    rets = px[list(weights.columns)].pct_change().fillna(0.0).to_numpy()
+    w = weights.to_numpy(dtype=float)
+    value = pv.to_numpy(dtype=float)
+    # What each asset earned in each period: last period's weight on last
+    # period's value, times this period's return (the engine's accounting).
+    earned = np.zeros_like(rets)
+    earned[1:] = w[:-1] * value[:-1, None] * rets[1:]
+
+    col = {name: j for j, name in enumerate(weights.columns)}
+    step = {d: i for i, d in enumerate(pv.index)}
+    by_asset: dict[str, list[tuple[int, int]]] = {}
+    for k, tr in enumerate(trades):
+        by_asset.setdefault(tr["asset"], []).append((step[tr["date"]], k))
+
+    pnls: list[float] = []
+    for asset, events in by_asset.items():
+        events.sort()
+        for idx, (i, k) in enumerate(events):
+            if abs(float(trades[k]["new_weight"])) < 1e-12:
+                continue
+            end = events[idx + 1][0] if idx + 1 < len(events) else len(value) - 1
+            pnls.append(float(earned[i + 1 : end + 1, col[asset]].sum()) - costs[k])
+
+    arr = np.asarray(pnls)
+    wins, losses = arr[arr > 0], arr[arr < 0]
+    gross_losses = float(abs(losses.sum()))
+    base.update(
+        n_positions=int(arr.size),
+        win_rate=float(wins.size / arr.size) if arr.size else 0.0,
+        avg_win=float(wins.mean()) if wins.size else 0.0,
+        avg_loss=float(losses.mean()) if losses.size else 0.0,
+        profit_factor=float(wins.sum()) / gross_losses if gross_losses > 0 else (float("inf") if wins.size else 0.0),
+    )
+    return TradeAnalysis(base)
 
 
 def regime_attribution(result: Any) -> pd.DataFrame:

@@ -135,7 +135,7 @@ def _simulate_crisis(spec: CrisisSpec, seed: int = 100) -> np.ndarray:
     worst_idx = rng.randint(n // 4, 3 * n // 4)
     raw[worst_idx] = spec.worst_daily_loss
 
-    return raw
+    return np.asarray(raw)
 
 
 def _generate_pre_crisis(

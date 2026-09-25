@@ -8,10 +8,10 @@ The process: split your data into sequential windows. Optimise on the in-sample 
 
 The `quantlite.portfolio.walkforward` module supports:
 
-- **Expanding windows** — in-sample grows with each fold
-- **Sliding windows** — fixed-size in-sample window that moves forward
-- **Multiple scoring functions** — Sharpe, Sortino, Calmar, max drawdown
-- **Custom optimisers** — any callable that maps a DataFrame to weights
+- **Expanding windows**: in-sample grows with each fold
+- **Sliding windows**: fixed-size in-sample window that moves forward
+- **Multiple scoring functions**: Sharpe, Sortino, Calmar, max drawdown
+- **Custom optimisers**: any callable that maps a DataFrame to weights
 
 ![Walk-Forward Folds](images/walkforward_folds.png)
 

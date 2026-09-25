@@ -56,7 +56,10 @@ scenario = (
 
 ## Pre-built Scenario Library
 
-The `SCENARIO_LIBRARY` contains five historical and hypothetical scenarios ready to use:
+The `SCENARIO_LIBRARY` contains five illustrative scenarios. Their shocks are round
+numbers, some loosely modelled on past crises and some hypothetical, meant for quick
+what-ifs rather than as a record. For what real crises did, measured from your own
+data with exact dates, see [Historical Crises](historical_scenarios.md).
 
 | Name | Key shocks | Correlation spike | Duration |
 |------|-----------|-------------------|----------|
@@ -94,9 +97,9 @@ print(f"Survives: {result['survival']}")
 
 | Name | Type | Default | Description |
 |------|------|---------|-------------|
-| `weights` | dict | — | Asset names to portfolio weights |
-| `scenario` | Scenario | — | The crisis scenario to apply |
-| `returns` | dict of array-like | None | Historical returns per asset (for volatility scaling) |
+| `weights` | dict | required | Asset names to portfolio weights |
+| `scenario` | Scenario | required | The crisis scenario to apply |
+| `returns` | dict of array-like | None | Ignored and deprecated. It used to scale each shock up by the asset's volatility, by as much as 1.5 times; a shock is now the move you specify |
 
 **Returns:** `dict` with keys:
 
@@ -134,11 +137,11 @@ for scenario_name, impacts in heatmap.items():
 
 | Name | Type | Default | Description |
 |------|------|---------|-------------|
-| `weights` | dict | — | Portfolio weights per asset |
-| `scenarios` | list of Scenario | — | Scenarios to test against |
+| `weights` | dict | required | Portfolio weights per asset |
+| `scenarios` | list of Scenario | required | Scenarios to test against |
 | `returns` | dict of array-like | None | Historical returns per asset |
 
-**Returns:** `dict[str, dict[str, float]]` — Nested mapping: scenario name to asset to impact value.
+**Returns:** `dict[str, dict[str, float]]`. Nested mapping: scenario name to asset to impact value.
 
 ---
 
@@ -166,11 +169,11 @@ for asset, shock in propagated.items():
 
 | Name | Type | Default | Description |
 |------|------|---------|-------------|
-| `returns` | dict of array-like | — | Historical returns per asset |
-| `initial_shock` | dict | — | Asset to shock magnitude for the initial event |
+| `returns` | dict of array-like | required | Historical returns per asset |
+| `initial_shock` | dict | required | Asset to shock magnitude for the initial event |
 | `correlation_matrix` | ndarray | None | Pre-computed correlation matrix (estimated from returns if None) |
 
-**Returns:** `dict[str, float]` — Asset to propagated shock magnitude after cascade.
+**Returns:** `dict[str, float]`. Asset to propagated shock magnitude after cascade.
 
 ![Shock Propagation: BTC -50% Crash](images/shock_propagation_network.png)
 

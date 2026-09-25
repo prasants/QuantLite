@@ -4,6 +4,377 @@ All notable changes to QuantLite are documented here.
 
 ---
 
+## v1.12: Numbers You Can Check
+
+This release checks QuantLite's numbers against their published
+definitions, and fixes what did not match. Every fix that changes a
+number was shown with evidence first; where removing old behaviour would
+break callers, it remains, with a warning. Alongside the fixes: historical
+crises replayed on your own data, dynamic correlation, a ruin calculator,
+and results that explain themselves.
+
+### Behaviour changes at a glance
+
+Numbers that change, and why; details in the sections below.
+
+- The probabilistic and deflated Sharpe ratios and the minimum track
+  record use Mertens' standard error, which is larger: significance was
+  overstated, required track records understated.
+- `probability_of_backtest_overfitting` is now the published CSCV
+  statistic, and `honesty_check`'s verdict with it.
+- `correlation_breakdown_test` accounts for the selection effect; the old
+  test found breakdowns under constant correlation.
+- `regime_filtered_backtest` uses a one-period lag, removing look-ahead;
+  `lag=0` restores the old timing.
+- `regime_integration.regime_transition_risk` gives the chance of
+  entering a worse regime within k steps, not of being in one at step k.
+- `simulation_summary`'s `probability_of_ruin` counts paths that touched
+  each loss, not only those that ended there (the old figure is
+  `probability_of_terminal_loss`).
+- Maximum drawdown counts a loss in the first period.
+- `lindy_estimate`'s `lower_bound` is the lower bound (the old value is
+  `upper_bound`); `fourth_quadrant` judges its tail ratio against the
+  normal value.
+- `backtest(rebalance="weekly" | "monthly")` rebalances as named; the
+  default is now `"daily"`, which is what every call already got.
+- `ql.fetch` keeps every Monday for equities next to bitcoin, and keeps
+  Tokyo closes on their Tokyo dates.
+- `stress_test(..., returns=...)` no longer inflates shocks.
+- Old numbers kept, with a warning: `haircut_sharpe_ratio` without a
+  trial count, `trade_analysis` without prices,
+  `TrialTracker.overfitting_probability` without returns.
+- Unchanged: the QLS-1.0 Score, so issued scores still verify.
+
+### Reference results (`quantlite.reference_check`)
+
+- Reproduces 19 published results in about a second, offline, with the
+  same public functions users call: the worked example of the deflated
+  Sharpe ratio paper, the probabilistic Sharpe and minimum track record
+  examples of the Sharpe ratio frontier paper, exact order statistics,
+  normal tail constants, Kelly (1956), and Parkinson (1980). Shows the
+  published value, QuantLite's value, and the difference; agreement is
+  judged to one unit of the last printed digit. `python -m
+  quantlite.reference` exits non-zero on any failure, for use in CI.
+
+### Historical crises (`quantlite.scenarios.replay`)
+
+- Twelve named crises, from the dot-com bust to the 2025 tariff shock,
+  each defined by exact dates checked against closing levels: the
+  S&P 500's peak and trough for the broad sell-offs, bitcoin's for Terra
+  and FTX, the Nikkei's for the yen carry unwind.
+- `replay` runs any of them, or a window of your own, on your returns or
+  prices: return, worst fall, worst day, recovery in calendar days,
+  correlation over the year before against during, and each holding's
+  part. `replay_all` runs every crisis your data covers.
+- Built for real data: a dict of fetched frames keeps each market on its
+  own date and time zone; `prices=True` computes each asset's returns on
+  its own calendar; returns that have lost their Mondays to a
+  misalignment are detected and named. Holdings that did not exist yet
+  are rescaled, held as cash or refused, and `replay_all` skips such
+  crises by default rather than rank a 60/40 portfolio replayed without
+  its bonds beside the real one.
+- `plot_replay_summary` and `plot_replay` in `quantlite.viz.scenarios`.
+- The tearsheet's stress section, a placeholder since v0.6, now replays
+  the backtest through the crises its dates cover. The factor section,
+  also a placeholder, left the default tearsheet and says what it needs.
+
+### Dynamic conditional correlation (`quantlite.volatility.fit_dcc`)
+
+- Correlations that move through time: the DCC model of Engle (2002) on
+  top of each asset's own Student-t GARCH volatility. Correlation paths
+  by pair, the correlation on the worst days of a portfolio against the
+  average, portfolio volatility with each period's correlations against
+  a constant correlation, and forecasts that revert towards the
+  long-run level (Engle and Sheppard, 2001).
+- When correlations do not move, it says so: `a` sits at or near zero,
+  and a likelihood-ratio test against constant correlation is reported,
+  flagged as approximate near the usual thresholds.
+- Recovers known parameters on simulated data (a = 0.05, b = 0.93 to
+  within 0.02 and 0.03), runs in about a second for a few assets and ten
+  years of daily data, and names the asset or pair behind any refusal
+  (a constant column, near-duplicate columns).
+- `plot_conditional_correlation` draws the path with two direct-labelled
+  references: the average, and the correlation on the worst 5% of days.
+- The docs state its limitation plainly, checked against simulated data
+  whose truth is known: DCC learns from shocks, so its correlation lags
+  an abrupt crisis and its stress figure is a lower bound. On a crisis's
+  first days every model tested sits at about half the true volatility.
+
+### The ruin calculator (`quantlite.ruin_check`)
+
+- What leverage does to the path an investor actually lives, not to the
+  average across many. The time-average growth rate beside the average
+  return; the growth-optimal leverage and the leverage above which growth
+  turns negative, both from the sample; and the chance of falling to a
+  chosen floor within the horizon, from a moving-block bootstrap of the
+  returns themselves, with a Wilson interval and a normal model's answer
+  alongside. A one-line verdict leads `explain()`.
+- Checked against closed forms: for returns of +20% or -10%, the growth-
+  optimal leverage is 2.5 and growth turns negative at 5, recovered to
+  six decimal places.
+- On a short-volatility return pattern (steady gains, clustered
+  crashes), the unlevered chance of losing 30% in a year is 7.7%; a
+  normal model with the same mean and volatility says 0.0%.
+- Available from the root package, from `quantlite.ergodicity`, and as
+  `series.ql.ruin_check()`.
+
+### The front door
+
+- `ql.replay`, `ql.replay_all`, `ql.historical_scenarios` and
+  `ql.fit_dcc` join the root namespace, beside `honesty_check`,
+  `versus_gaussian`, `ruin_check` and `reference_check`.
+- The README opens on the Dream API and four one-call questions. Its
+  forensics example passed an annualised Sharpe ratio as a per-period
+  one, the mistake the library now warns about, and printed a 100%
+  probability of skill where the answer is 32%; fixed. Its stress
+  heatmap promised the taper tantrum and a dozen other crises the
+  illustrative library did not have; it now shows the historical replay
+  on real prices.
+
+### Results that explain themselves, everywhere
+
+- The 27 functions that returned bundles of results as bare dicts now
+  return `ResultDict`s: still dicts in every respect (indexing,
+  iteration, JSON, equality, `isinstance(result, dict)`, mutation,
+  pickling), plus attribute access (`result.pbo`), `.explain()` in plain
+  English, `.to_dict()` and a notebook table. Among them: `backtest`,
+  `tearsheet`, the bootstrap intervals, PBO, walk-forward validation,
+  `stress_test`, the correlation breakdown test, signal decay, the
+  antifragility and ergodicity measures, trade analysis, regime risk,
+  and the simulation results.
+- Some gained keys, listed in the sections below. Code that asserts a
+  result's exact key set, or unpacks its values by position, will see
+  them; code that reads keys by name will not.
+- Notebook tables no longer show private fields.
+
+### Fixes: the Sharpe ratio's standard error
+
+- The standard error behind the probabilistic Sharpe ratio, the deflated
+  Sharpe ratio, and the minimum track record length omitted the SR^2/2
+  term Mertens (2002) derived for normal returns, and divided by n rather
+  than n - 1. The error always ran the flattering way: significance was
+  overstated and required track records understated, by about a sixth for
+  monthly data (2.71 years where the published answer is 3.24). The old
+  formula also returned the same years at every data frequency. The
+  corrected formulas reproduce every published number above.
+- The QuantLite Score keeps its frozen QLS-1.0 arithmetic, so scores
+  already issued still verify bit for bit; a corrected methodology would
+  be a new version.
+- `honesty_check` with `trial_returns` now takes the luck benchmark from
+  how widely the trials' own Sharpe ratios spread, as the paper
+  prescribes, and says which basis it used (`luck_basis`).
+- `deflated_sharpe_ratio` and `expected_max_sharpe` accept
+  `sharpe_variance`, the variance of the trials' Sharpe ratios.
+
+### Sharpe ratios in the units people use
+
+- `probabilistic_sharpe_ratio`, `deflated_sharpe_ratio`,
+  `expected_max_sharpe`, and `min_track_record_length` accept
+  `periods_per_year`: pass an annualised Sharpe and it is converted.
+- A per-period Sharpe above 1 over 100 or more observations (about 16
+  annualised on daily data) draws a warning naming the fix, because it
+  is almost always an annualised figure passed by mistake.
+- The forensics docs examples and both forensics charts made exactly that
+  mistake: the minimum track record chart showed about five days for an
+  annualised Sharpe of 1, where the answer is 2.7 years, and the deflated
+  Sharpe example printed 100% for a strategy that is 32% likely to be
+  genuine. Both are corrected, and the chart now shows daily and monthly
+  data side by side.
+
+### Probability of backtest overfitting, by the published definition
+
+- `probability_of_backtest_overfitting` now computes the CSCV statistic of
+  Bailey, Borwein, Lopez de Prado and Zhu (2017): the share of train/test
+  splits in which the in-sample winner's out-of-sample Sharpe ratio ranks
+  at or below the median. It used to report the share of splits with a
+  negative rank correlation across all strategies, a different statistic
+  that overstated overfitting when a few real edges sat among noise (0.27
+  against 0.10 with one real edge among 49 noise strategies). Checked
+  against a direct recomputation of the definition. `honesty_check`'s
+  verdict inherits the fix.
+- The result is still a dict, with two new keys (`logits`, `n_trials`),
+  and now explains itself.
+- `TrialTracker.overfitting_probability` without logged returns still
+  returns `1 - 1/n`, and now warns that it is a heuristic, not a
+  probability.
+
+### Haircut Sharpe ratio, by the published method
+
+- `haircut_sharpe_ratio` now follows Harvey and Liu (2015): the Sharpe
+  ratio's p-value is adjusted for the search by Bonferroni, Holm or
+  Benjamini-Hochberg-Yekutieli, then turned back into a Sharpe ratio.
+  Give the search as `n_trials` or as every trial's Sharpe ratio
+  (`trial_sharpes`), which makes Holm and BHY exact. The adjusted
+  p-values match statsmodels' to machine precision over 2,000 random
+  sets.
+- Earlier versions multiplied the Sharpe ratio by fixed factors (0.50,
+  0.65, 0.80) that ignored how many strategies were tried. Called without
+  a count, the function still does, and warns; that will be removed.
+
+### Fixes: the correlation breakdown test
+
+- `correlation_breakdown_test` compared stress-day and calm-day
+  correlation with a Fisher z-test, ignoring that choosing days by
+  portfolio losses lowers measured correlation by itself. With
+  correlation held constant it rejected at the 5% level 82% to 100% of
+  the time, reporting correlation falling in stress when nothing had
+  changed. It now compares the gap with the gap the same selection
+  produces in simulated normal data with the sample's own correlation:
+  3% false alarms at 5% on normal data, and it finds a genuine breakdown
+  98% of the time. Same keys, plus `expected_gap` and `excess_gap`, and
+  the result explains itself.
+
+### Fixes: regime transition risk and look-ahead
+
+- `regime_filtered_backtest` applied the weights chosen from a period's
+  regime to that same period's return: look-ahead, since a regime label
+  is known only at the end of its period. With labels that mark down
+  days, it turned a buy-and-hold loss of 28% into a gain of 4,011%.
+  Weights now earn the next period's return; `lag=0` restores the old
+  timing for regimes known in advance, such as calendar effects.
+
+- `regime_integration.regime_transition_risk` documented the probability
+  of entering a worse regime within 1, 5 and 21 steps, but computed the
+  probability of being in one at exactly that step, which understates
+  the risk: a path can enter a crisis and leave before step 21. It now
+  computes first-passage probabilities, checked against simulation.
+- `regimes.regime_transition_risk` adds the chance of reaching the crisis
+  regime from calm within 5, 21 and 63 steps, and explains itself.
+
+### Fixes: drawdowns and simulations
+
+- Maximum drawdown ignored a loss in the first period: the running peak
+  started at the first period's value, not the starting value. A path
+  that fell 10% twice and rose 5% reported a 10% worst fall instead of
+  19%. Fixed in `metrics.max_drawdown`, `max_drawdown_duration`, the
+  pipeline and regime backtests, the bootstrap, the simulations, the
+  what-if analysis, the walk-forward scores and the drawdown charts. The
+  QLS-1.0 Score keeps its published arithmetic, so issued scores still
+  verify.
+- `simulation_summary`'s `probability_of_ruin` counted only paths that
+  ended below each loss level; it now counts paths that touched it, as
+  ruin means, which over a year of daily steps can double it. The old
+  figure is `probability_of_terminal_loss`.
+- `reverse_stress_test` adds the probability of a loss at least as large
+  as the target, says when no simulated path came close, and refuses
+  fewer than 100 scenarios.
+- `joint_tail_probability` adds the probability under independence, so
+  a joint crash can be read as so many times likelier than independence
+  implies, and raises on a threshold count that does not match.
+- `regime_switching_simulation` starts every path in regime 0, as before,
+  and now says so; `start_regime="stationary"` draws each start from the
+  long-run distribution.
+- The simulation results, stylised stress scenarios and fan charts
+  explain themselves; the stylised scenarios say they are one
+  illustrative path, not an estimate.
+
+### Fixes: trade analysis
+
+- `trade_analysis` took a trade's change in weight as its profit, so every
+  purchase counted as a win and every sale as a loss; its `win_rate` was
+  the share of trades that bought. Given the prices the backtest ran on,
+  it now measures each position's real profit, net of cost, from the
+  trade that opened it to the next trade in that asset; the positions'
+  profits reconcile exactly with the backtest's total. It adds
+  `n_trades`, `n_positions` and `turnover`. Without prices, the old
+  numbers remain, with a warning.
+
+### Fixes: the front door
+
+- `quantlite.backtest` accepted `rebalance` and ignored it: every
+  backtest rebalanced daily, although the documented default was monthly.
+  Daily, weekly and monthly now work, with holdings drifting between
+  rebalances. The default is now `"daily"`, so calls that did not set it
+  return exactly what they did.
+- `quantlite.backtest` silently gave zero weight to an asset misspelt in
+  the weights; it now raises, naming it. Empty returns and NaN raise too.
+- The bootstrap Sharpe interval assumed daily data; it now takes `freq`.
+  An unknown bootstrap method used to fall back silently to the block
+  bootstrap; it now raises. The block bootstrap's docstring called it
+  non-overlapping; it is the moving-block bootstrap, and says so.
+
+### Fixes: data alignment and stress tests
+
+- `quantlite.fetch` lost every Monday for equities fetched alongside
+  bitcoin under pandas 3 (and showed flat weekends under pandas 2),
+  because it differenced prices after aligning calendars. It now aligns
+  prices on the dates every asset traded, then differences.
+- `quantlite.fetch` moved Tokyo closes to the previous day by converting
+  to UTC before taking the date. Each market now keeps its local date.
+- `stress_test` scaled shocks up by volatility when given `returns`, by as
+  much as 1.5 times, so a specified -40% could become -60%. A shock is now
+  the move you specify; `returns` is ignored with a FutureWarning, as it
+  is in `fragility_heatmap`.
+
+### Fixes: antifragility, ergodicity and signal decay
+
+- `lindy_estimate`'s `lower_bound` was the upper bound: for an age of 10
+  at 95% it promised 190 more, a span the model's own survival curve
+  gives a 5% chance. It is now the true lower bound (0.53), the old value
+  is `upper_bound`, and `median_remaining` is added. The docs no longer
+  call the median an expectation: under the model the mean is infinite.
+- `fourth_quadrant` required a tail-to-body ratio above 2, which normal
+  returns exceed threefold, so it tested kurtosis alone. The ratio is now
+  judged against its normal value (6.3), and the explanation says plainly
+  that returns cannot show how complex a payoff is.
+- `geometric_mean_dominance` declared a winner on any difference in point
+  estimates. It now adds a paired test on per-period log growth
+  (`t_statistic`, `p_value`) and counts the periods each was ahead.
+- `signal_decay` explains itself, including how many standard errors the
+  first-lag correlation is from zero, and says when there is no edge to
+  decay.
+- `barbell_allocation` notes when its two legs had different lengths and
+  were truncated, which it used to do silently.
+
+### Removed: the Plotly backend
+
+- The Plotly backend covered four of the ten chart modules. Half an
+  interactive layer was worse than none, so it goes; every chart is drawn
+  with matplotlib in the house style.
+- Eight charts existed only in Plotly and were ported to matplotlib
+  before the removal, so none was lost: `plot_var_comparison`, `plot_qq`,
+  `plot_gpd_fit`, `plot_hill`, and `plot_risk_bullet` in `viz.risk`;
+  `plot_weight_comparison` and `plot_hrp_dendrogram` in `viz.portfolio`;
+  `plot_changepoints` in `viz.regimes`. They keep their names; code that
+  imported them from `viz.plotly_backend` changes only the import path.
+- The ports fix what they inherited. The VaR comparison no longer repeats
+  one CVaR as though it varied by method; it is drawn once, as a
+  reference line. The dendrogram uses the library's own HRP clustering
+  (single linkage), so the tree drawn is the tree the weights come from.
+  Weight comparison is small multiples rather than a grouped bar chart
+  with a legend.
+- `backend="plotly"` now raises a `ValueError` naming this release.
+  `backend="matplotlib"` keeps working, so code that passed it explicitly
+  is unaffected. The `plotly` and `report` extras remain, empty, so
+  existing install commands still succeed.
+- `bullet_graph` no longer draws a horizontal gridline through its bars.
+
+### Quality
+
+- Tests for the four chart modules that had none (`viz.explain`,
+  `viz.allocation`, `viz.benchmark`, `viz.online_regimes`): 34 plotting
+  functions, run on the library's own result objects and held to the
+  house rules that can be checked mechanically.
+- Independent validation of the GARCH engine against the `arch`
+  package: on 5,000 simulated observations the two agree on every
+  parameter to within 0.0004 and on the volatility path to a
+  correlation above 0.9997. `arch` joins the dev extra.
+- The whole package is type-clean and mypy is a blocking CI check: 203
+  errors to none across 126 files. The largest single cause was
+  `few_figure` promising a list of axes where matplotlib returns an
+  array; it is now overloaded to say exactly what it returns. Most of
+  the rest were pandas values read with `.values`, which the stubs type
+  as possibly an extension array; they now use `.to_numpy(dtype=float)`,
+  which says what the arithmetic needs.
+
+### Fixes: charts
+
+- `plot_speed_comparison` placed its speed-up labels half a millisecond
+  past each bar, which on sub-millisecond timings put them far outside
+  the axes. Labels are now offset in proportion to the data.
+
+---
+
 ## v1.11: The First Five Minutes
 
 ### Bundled datasets (`quantlite.datasets`)
@@ -328,7 +699,7 @@ assert report.ok and report.firewall_clean
   and attester, sealed with its own SHA-256 hash under QLS-1.0
   canonicalisation. Tamper-evident and stable across re-serialisation.
 - **`AttestedScore` / `FirewallReport`:** verifies a score and its provenance
-  in one pass — artifact consistency, attestation consistency, digest
+  in one pass: artifact consistency, attestation consistency, digest
   agreement, score reproduction, and source independence. A manager-submitted
   score still reproduces; it simply is not firewall-clean.
 - **`assert_firewall`:** hard gate raising `FirewallError` for tampered or

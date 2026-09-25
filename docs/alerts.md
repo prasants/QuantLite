@@ -6,9 +6,9 @@ QuantLite's alert system provides rule-based and threshold-based monitoring for 
 
 The alert system comprises:
 
-- **`AlertManager`** — manages rules, evaluates conditions, and maintains alert history
-- **`AlertRule`** — a configured monitoring rule (regime change or threshold)
-- **`Alert`** — a fired alert record with timestamp, message, and metadata
+- **`AlertManager`**: manages rules, evaluates conditions, and maintains alert history
+- **`AlertRule`**: a configured monitoring rule (regime change or threshold)
+- **`Alert`**: a fired alert record with timestamp, message, and metadata
 
 Alerts are designed to integrate with the [streaming](streaming.md) and [online regime detection](online_regimes.md) modules for real-time monitoring pipelines.
 
@@ -43,17 +43,17 @@ fired = manager.check("portfolio_var", value=0.07)
 
 Enum of alert states:
 
-- `TRIGGERED` — alert has fired
-- `ACKNOWLEDGED` — alert has been seen
-- `RESOLVED` — condition no longer holds
+- `TRIGGERED`: alert has fired
+- `ACKNOWLEDGED`: alert has been seen
+- `RESOLVED`: condition no longer holds
 
 ### `ThresholdDirection`
 
 Enum for threshold comparison:
 
-- `ABOVE` — fires when value exceeds threshold
-- `BELOW` — fires when value drops below threshold
-- `CROSS` — fires when value crosses the threshold in either direction
+- `ABOVE`: fires when value exceeds threshold
+- `BELOW`: fires when value drops below threshold
+- `CROSS`: fires when value crosses the threshold in either direction
 
 ### `Alert`
 
@@ -100,7 +100,7 @@ manager = ql.AlertManager(max_history=1000)
 
 Add a rule-based alert. Currently supported conditions:
 
-- `"regime_change"` — fires when `regime != previous_regime`
+- `"regime_change"`: fires when `regime != previous_regime`
 
 ```python
 rule = manager.add_rule(
@@ -186,7 +186,7 @@ manager.add_threshold(
     cooldown_s=3600,
 )
 
-# Extreme drawdown — escalation
+# Extreme drawdown: escalation
 manager.add_threshold(
     "acme_drawdown",
     threshold=0.20,

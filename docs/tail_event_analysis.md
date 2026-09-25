@@ -20,7 +20,7 @@ tails that characterise real market crashes.
 - **Key features**: Extreme kurtosis (excess ~5.0), strong negative skew
 
 Lehman Brothers' collapse triggered a global credit freeze. Gaussian
-models failed catastrophically — the observed losses were "25-sigma
+models failed catastrophically: the observed losses were "25-sigma
 events" under normal assumptions.
 
 ### Taper Tantrum (2013)
@@ -90,7 +90,7 @@ The gap between Gaussian predictions and actual losses is stark:
 
 During the GFC, Gaussian VaR was violated far more often than expected:
 
-![VaR Violations — GFC](images/var_violations_gfc_2008.png)
+![VaR violations in the 2008 GFC](images/var_violations_gfc_2008.png)
 
 ### Crisis Timelines
 
@@ -130,5 +130,5 @@ for r in results:
    crisis periods, with violation rates 2-5x higher than expected.
 2. **EVT-based methods stay closer to the target** violation rate,
    even during extreme events.
-3. **The worst crises show the biggest gaps** — exactly when accurate
+3. **The worst crises show the biggest gaps**, exactly when accurate
    risk estimates matter most.

@@ -18,20 +18,15 @@ import pandas as pd
 # Ensure the source tree is importable
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
-from quantlite.regime_integration.risk import (
-    regime_conditional_var,
-    regime_conditional_cvar,
-    regime_risk_summary,
-    regime_transition_risk,
-)
 from quantlite.regime_integration.portfolio import (
-    regime_aware_weights,
     regime_filtered_backtest,
 )
 from quantlite.regime_integration.reporting import (
     regime_comparison_table,
     regime_performance_attribution,
-    regime_tearsheet,
+)
+from quantlite.regime_integration.risk import (
+    regime_risk_summary,
 )
 
 # Palette (Stephen Few)

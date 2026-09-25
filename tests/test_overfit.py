@@ -87,6 +87,87 @@ class TestProbabilityOfBacktestOverfitting:
         assert 0.0 <= result["pbo"] <= 1.0
 
 
+class TestPBOIsTheCSCVStatistic:
+    """Bailey, Borwein, Lopez de Prado and Zhu (2017), checked by hand."""
+
+    @staticmethod
+    def by_hand(m, s):
+        import itertools
+
+        from scipy import stats
+
+        n_trials, n_obs = m.shape
+        size = n_obs // s
+        blocks = [np.arange(i * size, (i + 1) * size if i < s - 1 else n_obs) for i in range(s)]
+        logits = []
+        for train in itertools.combinations(range(s), s // 2):
+            test = [i for i in range(s) if i not in train]
+            tr = np.concatenate([blocks[i] for i in train])
+            te = np.concatenate([blocks[i] for i in test])
+            sr_in = m[:, tr].mean(1) / m[:, tr].std(1, ddof=1)
+            sr_out = m[:, te].mean(1) / m[:, te].std(1, ddof=1)
+            w = stats.rankdata(sr_out)[int(np.argmax(sr_in))] / (n_trials + 1)
+            logits.append(np.log(w / (1 - w)))
+        return np.array(logits)
+
+    @pytest.mark.parametrize(("n_trials", "n_obs", "s"), [(2, 120, 4), (7, 333, 6), (40, 1000, 10)])
+    def test_matches_the_definition(self, n_trials, n_obs, s):
+        rng = np.random.default_rng(n_trials)
+        m = rng.normal(0, 0.01, (n_trials, n_obs))
+        m[0] += 0.0005
+        r = probability_of_backtest_overfitting(m, n_splits=s)
+        expected = self.by_hand(m, s)
+        assert np.allclose(r["logits"], expected, atol=1e-10)
+        assert r["pbo"] == pytest.approx(float((expected <= 0).mean()))
+        assert r["n_trials"] == n_trials
+
+    def test_one_real_edge_among_noise_is_not_called_overfit(self):
+        # One strategy with a real edge among 49 of noise. The old statistic,
+        # the share of splits with negative rank correlation across all
+        # trials, is still computable from rank_correlations; it averaged
+        # near 0.27 here, against about 0.1 for the published PBO. Both vary
+        # a good deal from one dataset to the next, so average.
+        rng = np.random.default_rng(1)
+        new, old = [], []
+        for _ in range(12):
+            m = rng.normal(0, 0.01, (50, 1000))
+            m[0] += 0.0015
+            r = probability_of_backtest_overfitting(m)
+            new.append(r["pbo"])
+            old.append(float(np.mean(np.asarray(r["rank_correlations"]) < 0)))
+        assert np.mean(new) < 0.2 < np.mean(old)
+
+    def test_explains_itself(self):
+        rng = np.random.default_rng(3)
+        m = rng.normal(0, 0.01, (50, 1000))
+        m[0] += 0.0015
+        text = probability_of_backtest_overfitting(m).explain()
+        assert text.startswith("In ") and "train/test splits" in text and "percentile" in text
+
+    def test_noise_is_near_a_coin(self):
+        rng = np.random.default_rng(2)
+        values = [probability_of_backtest_overfitting(rng.normal(0, 0.01, (30, 600)))["pbo"] for _ in range(12)]
+        assert 0.3 < float(np.mean(values)) < 0.7
+
+    def test_result_is_still_a_dict(self):
+        import json
+
+        rng = np.random.default_rng(3)
+        r = probability_of_backtest_overfitting(rng.normal(0, 0.01, (5, 200)), n_splits=4)
+        assert isinstance(r, dict) and r.pbo == r["pbo"]
+        assert set(r) == {"pbo", "rank_correlations", "n_combinations", "n_trials", "logits"}
+        json.dumps(r)
+
+    @pytest.mark.parametrize(("data", "match"), [
+        ([np.zeros(50), np.zeros(40)], "lengths differ"),
+        (np.full((3, 40), np.nan), "NaN"),
+        (np.ones((3, 3)), "Not enough observations"),
+    ])
+    def test_refusals(self, data, match):
+        with pytest.raises(ValueError, match=match):
+            probability_of_backtest_overfitting(data, n_splits=4)
+
+
 class TestMinBacktestLength:
     """Tests for min_backtest_length."""
 
@@ -169,9 +250,10 @@ class TestTrialTracker:
         assert 0.0 <= prob <= 1.0
 
     def test_overfitting_probability_without_returns(self):
-        """Should fall back to heuristic without returns."""
+        """Without returns the old heuristic remains, flagged as not a probability."""
         with TrialTracker("test") as tracker:
             for i in range(10):
                 tracker.log(sharpe=float(i) * 0.1)
-            prob = tracker.overfitting_probability()
-        assert 0.0 < prob < 1.0
+            with pytest.warns(FutureWarning, match="not a probability"):
+                prob = tracker.overfitting_probability()
+        assert prob == pytest.approx(0.9)

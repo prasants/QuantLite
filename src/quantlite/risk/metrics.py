@@ -216,22 +216,23 @@ def max_drawdown_duration(
     if len(arr) == 0:
         return DrawdownInfo(max_drawdown=0.0, duration=0, start_idx=0, end_idx=0)
 
-    cum = np.cumprod(1 + arr)
-    roll_max = np.maximum.accumulate(cum)
-    drawdowns = (cum - roll_max) / roll_max
+    # Wealth path with the starting value as position 0, so a loss in the
+    # first period counts; position k is the value after return k - 1.
+    path = np.concatenate([[1.0], np.cumprod(1 + arr)])
+    roll_max = np.maximum.accumulate(path)
+    drawdowns = (path - roll_max) / roll_max
 
-    trough_idx = int(np.argmin(drawdowns))
-    max_dd = float(drawdowns[trough_idx])
+    trough_pos = int(np.argmin(drawdowns))
+    max_dd = float(drawdowns[trough_pos])
+    if max_dd == 0.0:
+        return DrawdownInfo(max_drawdown=0.0, duration=0, start_idx=0, end_idx=0)
 
-    # Find the peak before the trough
-    peak_idx = int(np.argmax(cum[: trough_idx + 1])) if trough_idx > 0 else 0
-    duration = trough_idx - peak_idx
-
+    peak_pos = int(np.argmax(path[: trough_pos + 1]))
     return DrawdownInfo(
         max_drawdown=max_dd,
-        duration=duration,
-        start_idx=peak_idx,
-        end_idx=trough_idx,
+        duration=trough_pos - peak_pos,
+        start_idx=max(peak_pos - 1, 0),
+        end_idx=trough_pos - 1,
     )
 
 

@@ -196,7 +196,7 @@ if __name__ == "__main__":
 
     # Step 3: Backtest
     result = backtest(data, weights, rebalance="monthly")
-    print(f"\nBacktest results:")
+    print("\nBacktest results:")
     print(f"  Total return: {result['total_return']:.2%}")
     print(f"  Annualised return: {result['annualised_return']:.2%}")
     print(f"  Annualised vol: {result['annualised_volatility']:.2%}")

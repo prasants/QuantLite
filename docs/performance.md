@@ -40,7 +40,7 @@ They are designed to be **more accurate**. The relevant comparison is:
 - QuantLite VaR: slightly slower but correctly captures tail risk.
 
 The speed benchmarks demonstrate that the additional computation is
-modest — typically milliseconds even at 100K observations — and well
+modest (typically milliseconds even at 100K observations) and well
 worth the improved risk estimates.
 
 ## Summary Dashboard

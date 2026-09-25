@@ -35,10 +35,10 @@ from datetime import datetime, timezone
 import numpy as np
 
 from .. import __version__ as _library_version
-from ..forensics import deflated_sharpe_ratio, min_track_record_length
 from ..metrics import annualised_return, annualised_volatility, sharpe_ratio
 from ..resample import stationary_bootstrap
 from ..risk.metrics import cvar
+from ._qls1 import qls1_deflated_sharpe_ratio, qls1_min_track_record_length
 from .artifact import ScoreArtifact, input_digest
 from .integrity import (
     CRITICAL,
@@ -203,7 +203,7 @@ def _skill_component(arr: np.ndarray, n_trials: int) -> tuple[float, float]:
     centred = arr - np.mean(arr)
     skewness = float(np.mean(centred**3) / std**3) if std > ZERO_VARIANCE_EPS else 0.0
     kurt = float(np.mean(centred**4) / std**4) if std > ZERO_VARIANCE_EPS else 3.0
-    dsr = deflated_sharpe_ratio(
+    dsr = qls1_deflated_sharpe_ratio(
         per_period_sharpe, n_trials=n_trials, n_obs=n,
         skewness=skewness, kurtosis=kurt,
     )
@@ -321,7 +321,7 @@ def _sufficiency_component(arr: np.ndarray, freq: int) -> tuple[float, float]:
     centred = arr - np.mean(arr)
     skewness = float(np.mean(centred**3) / std**3)
     kurt = float(np.mean(centred**4) / std**4)
-    min_trl = min_track_record_length(
+    min_trl = qls1_min_track_record_length(
         per_period_sharpe, benchmark_sharpe=0.0,
         skewness=skewness, kurtosis=kurt,
     )

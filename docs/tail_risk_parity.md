@@ -8,11 +8,11 @@ Tail-risk parity fixes this by equalising Conditional Value at Risk (CVaR) contr
 
 The `quantlite.portfolio.tail_risk_parity` module provides:
 
-- **CVaR parity** — equalise CVaR contributions across assets
-- **Expected Shortfall parity** — same concept with a deeper tail (default α=2.5%)
-- **Volatility parity** — traditional risk parity (for comparison)
-- **Comparison function** — side-by-side analysis of all three methods
-- **Regime-conditional tail parity** — different parity targets per detected regime
+- **CVaR parity**: equalise CVaR contributions across assets
+- **Expected Shortfall parity**: same concept with a deeper tail (default α=2.5%)
+- **Volatility parity**: traditional risk parity (for comparison)
+- **Comparison function**: side-by-side analysis of all three methods
+- **Regime-conditional tail parity**: different parity targets per detected regime
 
 ![Risk Contribution Comparison: Vol Parity vs CVaR Parity](images/risk_contribution_comparison.png)
 

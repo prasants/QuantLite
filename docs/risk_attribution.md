@@ -70,7 +70,7 @@ for asset, m in sorted(marg.items(), key=lambda x: -abs(x[1])):
 | `alpha` | `float` | Confidence level (default 0.05) |
 | `delta` | `float` | Weight perturbation size (default 0.01) |
 
-**Returns:** `dict[str, float]` — Marginal CVaR per asset.
+**Returns:** `dict[str, float]`. Marginal CVaR per asset.
 
 ![Marginal Risk Contributions](images/marginal_risk.png)
 

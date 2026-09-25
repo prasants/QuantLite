@@ -16,6 +16,15 @@ The `quantlite.forensics` module implements Lopez de Prado's framework for hones
 
 ## API Reference
 
+
+!!! note "Per period or annualised"
+    These functions work in per-period Sharpe ratios, as the formulas are
+    defined. People quote Sharpe ratios annualised. Pass
+    `periods_per_year` (252 for daily data, 52 weekly, 12 monthly) and an
+    annualised figure is converted for you. Passing an annualised figure
+    without it is the most common way to get a flattering answer, so a
+    per-period Sharpe above 1 over 100 or more observations draws a warning.
+
 ### `deflated_sharpe_ratio`
 
 ```python
@@ -47,14 +56,17 @@ Adjusts the observed Sharpe ratio for the number of strategies tried (multiple t
 ```python
 from quantlite.forensics import deflated_sharpe_ratio
 
-# You tried 50 strategies and the best had Sharpe 1.8
+# You tried 50 strategies on a year of daily data; the best had an
+# annualised Sharpe of 1.8.
 dsr = deflated_sharpe_ratio(
     observed_sharpe=1.8,
     n_trials=50,
     n_obs=252,
+    periods_per_year=252,
 )
 print(f"Probability Sharpe is genuine: {dsr:.2%}")
-# If this is below 95%, your "best" strategy is likely noise.
+# Probability Sharpe is genuine: 31.62%
+# Below 95%: the "best" of fifty is most likely the luckiest of fifty.
 ```
 
 ![Deflated Sharpe](images/deflated_sharpe.png)
@@ -90,15 +102,17 @@ Computes the probability that the true Sharpe ratio exceeds a given benchmark, a
 ```python
 from quantlite.forensics import probabilistic_sharpe_ratio
 
-# Is this Sharpe genuinely above 0.5?
+# Two years of daily returns, annualised Sharpe 1.2. Is it genuinely above 0.5?
 psr = probabilistic_sharpe_ratio(
     observed_sharpe=1.2,
     benchmark_sharpe=0.5,
     n_obs=504,
     skewness=-0.3,
     kurtosis=4.5,
+    periods_per_year=252,
 )
 print(f"P(true Sharpe > 0.5): {psr:.2%}")
+# P(true Sharpe > 0.5): 83.54%
 ```
 
 ### `haircut_sharpe_ratio`
@@ -110,33 +124,71 @@ haircut_sharpe_ratio(
     skewness: float = 0.0,
     kurtosis: float = 3.0,
     method: str = "holm",
+    *,
+    n_trials: int | None = None,
+    trial_sharpes: array-like | None = None,
+    periods_per_year: float | None = None,
 ) -> float
 ```
 
-Applies a conservative adjustment to the observed Sharpe ratio based on the chosen correction method. More aggressive methods yield larger haircuts.
+The Sharpe ratio left after accounting for the search, by the method of
+Harvey and Liu (2015). The Sharpe ratio becomes a t-statistic and a
+two-sided p-value; the p-value is adjusted for the number of strategies
+tried; the adjusted p-value is turned back into the Sharpe ratio that
+would have earned it. The haircut is the difference.
 
-**Parameters:**
+Three adjustments are offered. Bonferroni multiplies the p-value by the
+number of trials. Holm (1979) does the same for the best strategy and
+less for the others. Benjamini, Hochberg and Yekutieli (2001) control the
+share of false discoveries rather than the chance of any, so they are
+lenient when many trials are genuinely good and strict when one stands
+alone among noise.
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `observed_sharpe` | float | Observed Sharpe ratio |
-| `n_obs` | int | Number of return observations |
-| `skewness` | float | Skewness of returns (default 0) |
-| `kurtosis` | float | Kurtosis of returns (default 3) |
-| `method` | str | Correction: `"bonferroni"`, `"holm"`, or `"bhy"` |
-
-**Returns:** Adjusted (haircutted) Sharpe ratio.
-
-**Example:**
+Give the search as a count, `n_trials`, or as every strategy's Sharpe
+ratio, `trial_sharpes`. With only a count, the strategy is taken to be
+the best of trials that were otherwise noise: Holm then equals
+Bonferroni, and BHY is its conservative bound.
 
 ```python
 from quantlite.forensics import haircut_sharpe_ratio
 
-observed = 2.0
+# An annualised Sharpe of 1.5 over five years of daily data, the best of 50 tried
 for method in ["bonferroni", "holm", "bhy"]:
-    adjusted = haircut_sharpe_ratio(observed, n_obs=252, method=method)
-    print(f"{method:>12}: {observed:.2f} -> {adjusted:.2f}")
+    h = haircut_sharpe_ratio(1.5, 1260, method=method, n_trials=50, periods_per_year=252)
+    print(f"{method:>10}: 1.50 -> {h:.2f}")
+#  bonferroni: 1.50 -> 0.91
+#        holm: 1.50 -> 0.91
+#         bhy: 1.50 -> 0.59
 ```
+
+The haircut grows with the search. The same 1.5, as the best of 1, 10,
+100 and 1,000 strategies, is worth 1.50, 1.18, 0.78 and 0.10.
+
+The methods part company when the trials are known. Suppose all fifty
+were genuinely good, with Sharpe ratios spread from 1.2 to 1.6, and the
+question is the weakest of them:
+
+| Method | Haircut Sharpe of the 1.2 |
+|---|---|
+| Bonferroni | 0.40 |
+| Holm | 0.87 |
+| BHY | 0.95 |
+
+Bonferroni treats every trial as a possible false alarm and cuts the
+weakest by two thirds. Holm and BHY let a crowd of good strategies vouch
+for each other.
+
+The standard error is the one the rest of this module uses (Mertens,
+2002), so fat tails and negative skew cut deeper, and the haircut agrees
+with the probabilistic and deflated Sharpe ratios. Harvey and Liu use
+`SR * sqrt(T)` for the t-statistic, which omits the `SR^2 / 2` term; the
+two differ noticeably only for large per-period Sharpe ratios.
+
+Called without `n_trials` or `trial_sharpes`, the function still returns
+what earlier versions returned, fixed multiples of the Sharpe ratio
+(0.50, 0.65 and 0.80), and warns: those factors were not Harvey and
+Liu's method and ignored how many strategies were tried. They will be
+removed.
 
 ### `min_track_record_length`
 
@@ -169,10 +221,11 @@ Computes the minimum number of observations required for the observed Sharpe rat
 ```python
 from quantlite.forensics import min_track_record_length
 
-# How many days of data do you need to trust a Sharpe of 1.5?
-n_min = min_track_record_length(observed_sharpe=1.5)
+# How many days of data do you need to trust an annualised Sharpe of 1.5?
+n_min = min_track_record_length(observed_sharpe=1.5, periods_per_year=252)
 years = n_min / 252
 print(f"Minimum track record: {n_min:.0f} observations ({years:.1f} years)")
+# Minimum track record: 305 observations (1.2 years)
 ```
 
 ![Minimum Track Record](images/min_track_record.png)

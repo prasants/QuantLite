@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -19,6 +20,7 @@ from .theme import (
     apply_few_theme,
     direct_label,
     few_figure,
+    require_matplotlib,
 )
 
 __all__ = [
@@ -29,6 +31,8 @@ __all__ = [
     "plot_regime_performance",
     "plot_risk_contribution",
     "plot_correlation_network",
+    "plot_weight_comparison",
+    "plot_hrp_dendrogram",
 ]
 
 _AREA_PALETTE = [
@@ -51,7 +55,7 @@ def plot_efficient_frontier(
     risk_free_rate: float = 0.0,
     freq: int = 252,
     backend: str = "matplotlib",
-) -> tuple[Figure, Axes] | Any:
+) -> tuple[Figure, Axes]:
     """Plot the efficient frontier with random portfolios.
 
     Scatter of random portfolios in grey, efficient frontier line in
@@ -67,17 +71,14 @@ def plot_efficient_frontier(
     Returns:
         Tuple of (Figure, Axes).
     """
-    if backend == "plotly":
-        from .plotly_backend.portfolio import plot_efficient_frontier as _plotly
-        return _plotly(returns_df, n_portfolios=n_portfolios,
-                       risk_free_rate=risk_free_rate, freq=freq)
+    require_matplotlib(backend)
 
     from ..portfolio.optimisation import max_sharpe_weights, min_variance_weights
 
     apply_few_theme()
     n_assets = returns_df.shape[1]
-    mu = returns_df.mean().values
-    cov = returns_df.cov().values
+    mu = returns_df.mean().to_numpy(dtype=float)
+    cov = returns_df.cov().to_numpy(dtype=float)
 
     # Random portfolios
     rng = np.random.default_rng(42)
@@ -98,6 +99,8 @@ def plot_efficient_frontier(
 
     # Min variance
     mv = min_variance_weights(returns_df, freq=freq)
+    if mv.expected_risk is None or mv.expected_return is None:
+        raise RuntimeError("min_variance_weights did not report expected risk and return.")
     ax.scatter(mv.expected_risk, mv.expected_return,
                c=FEW_PALETTE["positive"], s=80, zorder=3, marker="o")
     direct_label(ax, mv.expected_risk + 0.005, mv.expected_return,
@@ -105,6 +108,8 @@ def plot_efficient_frontier(
 
     # Max Sharpe
     ms = max_sharpe_weights(returns_df, risk_free_rate=risk_free_rate, freq=freq)
+    if ms.expected_risk is None or ms.expected_return is None:
+        raise RuntimeError("max_sharpe_weights did not report expected risk and return.")
     ax.scatter(ms.expected_risk, ms.expected_return,
                c=FEW_PALETTE["secondary"], s=80, zorder=3, marker="D")
     direct_label(ax, ms.expected_risk + 0.005, ms.expected_return,
@@ -157,7 +162,7 @@ def plot_weights_over_time(result: Any) -> tuple[Figure, Axes]:
     return fig, ax
 
 
-def plot_monthly_returns(result: Any, backend: str = "matplotlib") -> tuple[Figure, Axes] | Any:
+def plot_monthly_returns(result: Any, backend: str = "matplotlib") -> tuple[Figure, Axes]:
     """Heatmap of monthly returns.
 
     Diverging blue-white-red colourmap. Values displayed in cells.
@@ -169,11 +174,7 @@ def plot_monthly_returns(result: Any, backend: str = "matplotlib") -> tuple[Figu
     Returns:
         Tuple of (Figure, Axes).
     """
-    if backend == "plotly":
-        from ..backtesting.analysis import monthly_returns_table
-        from .plotly_backend.portfolio import plot_monthly_returns as _plotly
-        table = monthly_returns_table(result)
-        return _plotly(table)
+    require_matplotlib(backend)
 
     from ..backtesting.analysis import monthly_returns_table
 
@@ -190,7 +191,7 @@ def plot_monthly_returns(result: Any, backend: str = "matplotlib") -> tuple[Figu
     data = table.values
     masked = np.ma.masked_invalid(data)
 
-    cmap = plt.cm.RdBu_r.copy()
+    cmap = matplotlib.colormaps["RdBu_r"].copy()
     cmap.set_bad(color=FEW_PALETTE["grey_light"])
 
     vmax = max(abs(np.nanmin(data)), abs(np.nanmax(data))) if not np.all(np.isnan(data)) else 0.1
@@ -335,7 +336,7 @@ def plot_risk_contribution(
     apply_few_theme()
     names = list(weights.keys())
     w = np.array([weights[n] for n in names])
-    cov = returns_df[names].cov().values
+    cov = returns_df[names].cov().to_numpy(dtype=float)
 
     port_vol = np.sqrt(w @ cov @ w)
     if port_vol < 1e-12:
@@ -390,9 +391,10 @@ def plot_correlation_network(
     y_pos = np.sin(angles)
 
     # Edges
+    corr_values = corr_matrix.to_numpy(dtype=float)
     for i in range(n):
         for j in range(i + 1, n):
-            corr_val = corr_matrix.iloc[i, j]
+            corr_val = float(corr_values[i, j])
             if abs(corr_val) >= threshold:
                 colour = FEW_PALETTE["primary"] if corr_val > 0 else FEW_PALETTE["negative"]
                 alpha = min(abs(corr_val), 1.0)
@@ -422,3 +424,97 @@ def plot_correlation_network(
     ax.set_title(f"Correlation Network (threshold={threshold})")
     fig.tight_layout()
     return fig, ax
+
+
+def plot_weight_comparison(
+    weights_dict: dict[str, dict[str, float]],
+    figsize: tuple[float, float] | None = None,
+) -> tuple[Figure, Any]:
+    """Compare portfolio weights across allocation methods.
+
+    Small multiples: one panel per method, the same assets in the same
+    order on every panel, each bar labelled with its weight. Comparing
+    methods is then a matter of reading across, with no legend to decode.
+
+    Args:
+        weights_dict: Mapping of method name to a weights dict.
+        figsize: Figure size in inches. Defaults to a width per method.
+
+    Returns:
+        Tuple of (Figure, array of Axes).
+    """
+    if not weights_dict:
+        raise ValueError("weights_dict is empty; nothing to compare.")
+    assets: list[str] = []
+    for w in weights_dict.values():
+        for a in w:
+            if a not in assets:
+                assets.append(a)
+    apply_few_theme()
+    n = len(weights_dict)
+    fig, axes = plt.subplots(
+        1, n, figsize=figsize or (2.6 * n + 1.2, 0.45 * len(assets) + 1.4),
+        sharey=True, squeeze=False,
+    )
+    y = np.arange(len(assets))[::-1]
+    top = max(max(w.values(), default=0.0) for w in weights_dict.values())
+    for ax, (method, w) in zip(axes[0], weights_dict.items()):
+        vals = [float(w.get(a, 0.0)) for a in assets]
+        ax.barh(y, vals, height=0.6, color=FEW_PALETTE["primary"])
+        for yi, v in zip(y, vals):
+            direct_label(ax, v, float(yi), f" {v:.0%}", colour=FEW_PALETTE["grey_dark"], fontsize=8)
+        ax.set_title(method, loc="left", fontsize=10)
+        ax.set_xlim(0, top * 1.35 if top > 0 else 1.0)
+        ax.set_xticks([])
+        for side in ("bottom", "left"):
+            ax.spines[side].set_visible(False)
+        ax.grid(False)
+    axes[0, 0].set_yticks(y)
+    axes[0, 0].set_yticklabels(assets)
+    fig.tight_layout()
+    return fig, axes[0]
+
+
+def plot_hrp_dendrogram(
+    returns_df: pd.DataFrame,
+    method: str = "single",
+    figsize: tuple[float, float] | None = None,
+) -> tuple[Figure, Axes]:
+    """The clustering tree behind hierarchical risk parity.
+
+    Uses the library's own clustering (correlation distance
+    sqrt(0.5 * (1 - rho)), single linkage by default, as in
+    :func:`quantlite.dependency.clustering.hrp_weights`), so the tree on
+    the page is the tree the weights come from. Assets that join low
+    down move together; branches that join high up are the diversifiers.
+
+    Args:
+        returns_df: DataFrame of asset returns, assets as columns.
+        method: Linkage method (default ``"single"``, matching HRP).
+        figsize: Figure size in inches.
+
+    Returns:
+        Tuple of (Figure, Axes).
+    """
+    from scipy.cluster.hierarchy import dendrogram
+
+    from ..dependency.clustering import hierarchical_cluster
+
+    if returns_df.shape[1] < 2:
+        raise ValueError("A dendrogram needs at least two assets.")
+    apply_few_theme()
+    link = hierarchical_cluster(returns_df.corr(), method=method)
+    fig, ax = plt.subplots(1, 1, figsize=figsize or (max(6.0, 0.6 * returns_df.shape[1] + 2), 4.5))
+    dendrogram(
+        link, labels=[str(c) for c in returns_df.columns], ax=ax,
+        link_color_func=lambda _k: FEW_PALETTE["primary"],
+        above_threshold_color=FEW_PALETTE["primary"],
+    )
+    ax.set_ylabel("correlation distance")
+    ax.set_title(f"HRP clustering ({method} linkage)", loc="left")
+    ax.grid(False)
+    for side in ("top", "right", "bottom"):
+        ax.spines[side].set_visible(False)
+    fig.tight_layout()
+    return fig, ax
+

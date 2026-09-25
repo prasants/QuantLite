@@ -20,8 +20,7 @@ Or pick what you need:
 pip install "quantlite[yahoo]"      # Yahoo Finance data
 pip install "quantlite[crypto]"     # Crypto exchange data
 pip install "quantlite[stream]"     # Live price streaming
-pip install "quantlite[plotly]"     # Interactive visualisation
-pip install "quantlite[report]"     # HTML/PDF reports
+pip install "quantlite[pdf]"        # PDF reports (HTML reports need nothing extra)
 ```
 
 ### Requirements
@@ -89,5 +88,5 @@ quantlite/
 ├── factors/        # Classical, custom, tail risk factors
 ├── alerts/         # Rule-based and threshold alerts
 ├── data/           # Connectors, streaming
-└── viz/            # Matplotlib and Plotly charts
+└── viz/            # Matplotlib charts, Stephen Few style
 ```

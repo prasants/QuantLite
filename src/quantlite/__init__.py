@@ -17,7 +17,7 @@ from __future__ import annotations
 import importlib
 from typing import Any
 
-__version__ = "1.11.0"
+__version__ = "1.12.0"
 
 # Public names mapped to the module that defines them, for lazy loading.
 _ATTR_SOURCES = {
@@ -67,9 +67,16 @@ _ATTR_SOURCES = {
     "VersusGaussian": "quantlite.risk.gaussian",
     "honesty_check": "quantlite.honesty",
     "HonestyReport": "quantlite.honesty",
+    "ruin_check": "quantlite.ergodicity.ruin",
+    "RuinReport": "quantlite.ergodicity.ruin",
+    "reference_check": "quantlite.reference",
     # The first five minutes (v1.11)
     "doctor": "quantlite._doctor",
-
+    # History and correlation (v1.12)
+    "replay": "quantlite.scenarios.historical",
+    "replay_all": "quantlite.scenarios.historical",
+    "historical_scenarios": "quantlite.scenarios.historical",
+    "fit_dcc": "quantlite.volatility.dcc",
 }
 
 # Names whose attribute on the source module differs from the public name.
@@ -152,9 +159,17 @@ __all__ = [
     "VersusGaussian",
     "honesty_check",
     "HonestyReport",
+    "ruin_check",
+    "RuinReport",
+    "reference_check",
     # The first five minutes (v1.11)
     "doctor",
     "datasets",
+    # History and correlation (v1.12)
+    "replay",
+    "replay_all",
+    "historical_scenarios",
+    "fit_dcc",
 ]
 
 

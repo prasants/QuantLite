@@ -18,7 +18,7 @@ from matplotlib.figure import Figure
 
 from .theme import FEW_PALETTE, apply_few_theme, direct_label
 
-__all__ = ["plot_conditional_volatility"]
+__all__ = ["plot_conditional_correlation", "plot_conditional_volatility"]
 
 
 def plot_conditional_volatility(
@@ -119,3 +119,75 @@ def plot_conditional_volatility(
     ax.set_title(f"Conditional volatility: {model_name}, {dist_name} innovations")
     fig.tight_layout()
     return fig, ax
+
+
+def plot_conditional_correlation(
+    fit: Any,
+    first: str | int | None = None,
+    second: str | int | None = None,
+    dates: Any = None,
+    figsize: tuple[float, float] = (10, 4.5),
+) -> tuple[Figure, Axes]:
+    """Plot a DCC correlation path against its average and its stress level.
+
+    One line and two references. The line is the conditional
+    correlation. The grey reference is the path's average over the
+    sample. The red reference is its average on the worst 5%
+    of days for an equal-weight portfolio: the correlation you actually
+    get when diversification is needed. The gap between the two
+    references is the diversification that fails when it matters.
+
+    Args:
+        fit: A fitted model from :func:`quantlite.volatility.fit_dcc`.
+        first: One asset of the pair to plot, by name or index. With two
+            assets the pair defaults to both; with more, omitting the pair
+            plots the average pairwise correlation.
+        second: The other asset of the pair.
+        dates: Optional x values. Defaults to the fit's own dates when
+            it was fitted on a DataFrame, else observation numbers.
+        figsize: Figure size in inches.
+
+    Returns:
+        Tuple of (Figure, Axes).
+    """
+    from ..volatility.dcc import _average_offdiag
+
+    apply_few_theme()
+    n = len(fit.names)
+    if (first is None) != (second is None):
+        raise ValueError("give both assets of the pair, or neither.")
+    if first is None and n == 2:
+        first, second = 0, 1
+    if first is None:
+        path = _average_offdiag(fit.conditional_correlation)
+        label = "average pairwise correlation"
+    else:
+        path = fit.correlation(first, second)
+        label = f"{fit.names[fit._index(first)]} and {fit.names[fit._index(second)]}"
+    if dates is None:
+        dates = fit.dates
+    x = np.arange(len(path)) if dates is None else np.asarray(dates)
+    if len(x) != len(path):
+        raise ValueError(f"dates has {len(x)} entries; the fit has {len(path)} periods.")
+
+    worst = fit.stress_periods(0.05)
+    average, stressed = float(path.mean()), float(path[worst].mean())
+
+    fig, ax = plt.subplots(1, 1, figsize=figsize)
+    ax.plot(x, path, color=FEW_PALETTE["grey_dark"], linewidth=1.0)
+    # Reference lines stop where the data stops, so their labels sit
+    # clear of everything to the right.
+    ax.hlines(average, x[0], x[-1], color=FEW_PALETTE["grey_mid"], linewidth=1.0, linestyles="--")
+    ax.hlines(stressed, x[0], x[-1], color=FEW_PALETTE["negative"], linewidth=1.0, linestyles="--")
+    gap = 0.04 * (float(np.nanmax(path)) - float(np.nanmin(path)) or 1.0)
+    labels = sorted([(average, "grey_mid", "average", average),
+                     (stressed, "negative", "worst 5% of days", stressed)])
+    if labels[1][0] - labels[0][0] < gap:
+        labels[1] = (labels[0][0] + gap, *labels[1][1:])
+    for y, colour, text, value in labels:
+        direct_label(ax, x[-1], y, f"  {text} {value:.2f}", colour=FEW_PALETTE[colour])
+    ax.set_ylabel("conditional correlation")
+    ax.set_title(f"Correlation over time: {label}", loc="left")
+    fig.tight_layout()
+    return fig, ax
+

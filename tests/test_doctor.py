@@ -7,7 +7,7 @@ from quantlite._doctor import doctor
 
 def test_returns_status_for_every_extra():
     status = doctor(echo=False)
-    assert set(status) == {"yahoo", "crypto", "fred", "plotly", "pdf", "all"}
+    assert set(status) == {"yahoo", "crypto", "fred", "pdf", "all"}
     assert all(isinstance(v, bool) for v in status.values())
 
 

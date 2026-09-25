@@ -20,7 +20,7 @@ same fixture the Versus Gaussian page uses):
 > Verdict: not yet significant; 3.0 more years of this performance are
 > needed. Sharpe 0.62 annualised over 4.0 years (999 observations).
 > Probability the true Sharpe beats 0.00: 89%. Minimum track record for
-> significance at 95%: 6.9 years, 3.0 more than you have. 95% bootstrap
+> significance at 95%: 7.0 years, 3.0 more than you have. 95% bootstrap
 > interval on the Sharpe: [-0.43, 1.55].
 >
 > Caveats: Kurtosis is 6.4 (normal is 3). The Sharpe's standard error
@@ -62,7 +62,8 @@ The same BTC series, had it been the best of twenty ideas tried:
 
 > Verdict: more likely luck than skill, given how many strategies were
 > tried. ... Across 20 trials, luck alone would put the best Sharpe near
-> 0.95; the probability yours is genuine after that deflation is 25%.
+> 0.96 if none of them had any skill; the probability yours is genuine
+> after that deflation is 25%.
 
 Nothing about the returns changed. What changed is the honesty of the
 question.
@@ -78,7 +79,17 @@ you.
 ```python
 report = honesty_check(best_returns, trial_returns=all_trial_returns)
 report.pbo, report.pbo_combinations
+report.luck_basis   # "trials"
 ```
+
+With the trials in hand, the luck benchmark also changes basis. Without
+them it assumes the textbook case: independent trials with no skill,
+whose Sharpe ratios scatter only as much as sampling noise allows. With
+them, it measures how widely your trials' Sharpe ratios actually spread,
+which is what Bailey and Lopez de Prado prescribe. Correlated variations
+of one idea spread less, and are charged less luck; genuinely different
+ideas spread more, and are charged more. The report says which basis it
+used.
 
 The trials must share one observation grid; unequal lengths raise. One
 trial raises too: cross-validation compares a population, and a

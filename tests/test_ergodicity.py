@@ -164,4 +164,19 @@ class TestGeometricMeanDominance:
 
     def test_returns_dict_keys(self):
         result = geometric_mean_dominance([0.01], [0.02])
-        assert set(result.keys()) == {"g_mean_a", "g_mean_b", "dominant", "margin"}
+        assert {"g_mean_a", "g_mean_b", "dominant", "margin"} <= set(result.keys())
+        assert result["n_paired"] == 0 and np.isnan(result["p_value"])
+
+    def test_paired_test_separates_luck_from_edge(self):
+        rng = np.random.default_rng(0)
+        a = rng.normal(0.0005, 0.01, 1000)
+        noise = geometric_mean_dominance(a, rng.normal(0.0004, 0.01, 1000))
+        edge = geometric_mean_dominance(a + 0.001 + rng.normal(0, 0.001, 1000), a)
+        assert noise["p_value"] > 0.05 and "neither can be said to dominate" in noise.explain()
+        assert edge["dominant"] == "A" and edge["p_value"] < 1e-6
+
+    def test_ahead_in_every_period(self):
+        a = np.random.default_rng(1).normal(0, 0.01, 50)
+        result = geometric_mean_dominance(a + 0.001, a)
+        assert result["periods_a_ahead"] == 50
+        assert "A was ahead in every one of the 50 periods." in result.summary()

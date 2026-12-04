@@ -8,6 +8,8 @@ observed tail behaviour of financial returns.
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 from scipy import stats
 
@@ -27,13 +29,30 @@ def _to_array(returns: np.ndarray | list[float]) -> np.ndarray:
     return arr[~np.isnan(arr)]
 
 
-def _fit_gpd_tail(losses: np.ndarray, threshold: float) -> tuple:
-    """Fit GPD to exceedances above threshold. Returns (shape, scale)."""
-    exceedances = losses[losses > threshold] - threshold
-    if len(exceedances) < 5:
-        scale = float(np.mean(exceedances)) if len(exceedances) > 0 else 1.0
-        return 0.0, scale
-    shape, _loc, scale = stats.genpareto.fit(exceedances, floc=0)
+_MIN_EXCEEDANCES = 5
+
+
+def _fit_gpd_tail(excesses: np.ndarray, label: str = "tail") -> tuple[float, float]:
+    """Fit a GPD (location fixed at 0) to excesses over a threshold.
+
+    Args:
+        excesses: Amounts by which the observations beyond a threshold
+            exceed it (all positive).
+        label: Name of the tail, used in the error message.
+
+    Returns:
+        ``(shape, scale)``.
+
+    Raises:
+        ValueError: With fewer than five excesses, naming how many there
+            were.
+    """
+    if len(excesses) < _MIN_EXCEEDANCES:
+        raise ValueError(
+            f"the {label} has {len(excesses)} observations beyond its threshold and a GPD fit "
+            f"needs at least {_MIN_EXCEEDANCES}. Use a longer history or a larger alpha."
+        )
+    shape, _loc, scale = stats.genpareto.fit(excesses, floc=0)
     return float(shape), float(scale)
 
 
@@ -54,8 +73,10 @@ def evt_tail_simulation(
     """Generate scenarios using fitted GPD for tails, empirical for body.
 
     The left and right tails (below the ``alpha`` and above the
-    ``1 - alpha`` quantiles) are modelled with separate GPD fits.
-    The body is sampled from the empirical distribution.
+    ``1 - alpha`` quantiles) are modelled with separate GPD fits to the
+    excesses over each threshold. A tail draw is the threshold plus (right)
+    or minus (left) a GPD excess. The body is sampled from the empirical
+    distribution.
 
     Args:
         returns: Historical return series.
@@ -65,8 +86,28 @@ def evt_tail_simulation(
 
     Returns:
         Array of shape ``(n_scenarios,)`` with simulated returns.
+
+    Raises:
+        ValueError: If the series is constant, or a tail has fewer than
+            five observations beyond its threshold.
+
+    Notes:
+        Before QuantLite 1.13 the GPD was fitted to the whole loss sample
+        and its draws were added to the tail quantile as if they were
+        excesses over it, so the tails were far too heavy: on 20,000
+        standard normal returns the simulated 1% quantile was -4.43 where
+        -2.33 is right. A constant series, and a tail with fewer than five
+        exceedances, used to be given shape 0 and scale 1.0 silently; both
+        now raise.
     """
     arr = _to_array(returns)
+    if arr.size == 0:
+        raise ValueError("returns is empty after dropping NaNs; supply a return series.")
+    if np.ptp(arr) == 0:
+        raise ValueError(
+            f"returns is constant ({arr[0]:g}), so there is no tail to fit. "
+            "Supply a series with variation."
+        )
     rng = np.random.default_rng(seed)
 
     lower_q = np.percentile(arr, alpha * 100)
@@ -74,13 +115,9 @@ def evt_tail_simulation(
 
     body = arr[(arr >= lower_q) & (arr <= upper_q)]
 
-    # Fit GPD to left tail (losses = -returns)
-    left_losses = -arr[arr < lower_q]
-    left_shape, left_scale = _fit_gpd_tail(left_losses, 0.0)
-
-    # Fit GPD to right tail
-    right_exceedances = arr[arr > upper_q]
-    right_shape, right_scale = _fit_gpd_tail(right_exceedances, 0.0)
+    # Fit a GPD to the excesses over each tail threshold
+    left_shape, left_scale = _fit_gpd_tail(lower_q - arr[arr < lower_q], "left tail")
+    right_shape, right_scale = _fit_gpd_tail(arr[arr > upper_q] - upper_q, "right tail")
 
     # Assign regions
     region_idx = rng.choice(3, size=n_scenarios, p=[alpha, 1 - 2 * alpha, alpha])
@@ -111,7 +148,7 @@ def parametric_tail_simulation(
     shape: float,
     scale: float,
     threshold: float,
-    n_body: int,
+    n_body: int | None,
     body_mean: float,
     body_std: float,
     n_scenarios: int = 10000,
@@ -119,33 +156,58 @@ def parametric_tail_simulation(
 ) -> np.ndarray:
     """Simulate from explicit GPD parameters plus a normal body.
 
-    The body is drawn from ``N(body_mean, body_std)``, truncated at
-    ``[-threshold, threshold]``. Tails beyond the threshold are
-    drawn from a GPD.
+    The body is drawn from ``N(body_mean, body_std)`` truncated to
+    ``[-threshold, threshold]``, so no probability piles up at the
+    thresholds. Beyond each threshold the excess is a GPD draw. The
+    probability of each tail is the body normal's own: the left tail has
+    ``P(N < -threshold)`` and the right tail ``P(N > threshold)``, with
+    no floor.
 
     Args:
         shape: GPD shape parameter (xi).
-        scale: GPD scale parameter (sigma).
+        scale: GPD scale parameter (sigma), positive.
         threshold: Tail threshold (positive, applied symmetrically).
-        n_body: Approximate number of historical observations in body
-            (used to set tail probability).
+        n_body: Has no effect and will be removed. Pass ``None``; any
+            other value raises a FutureWarning.
         body_mean: Mean of the normal body.
-        body_std: Standard deviation of the normal body.
+        body_std: Standard deviation of the normal body, positive.
         n_scenarios: Number of scenarios.
         seed: Random seed.
 
     Returns:
         Array of ``n_scenarios`` simulated returns.
+
+    Raises:
+        ValueError: If ``threshold``, ``scale`` or ``body_std`` is not
+            positive.
+
+    Notes:
+        Before QuantLite 1.13 the body was clipped to the thresholds, which
+        put about 2.2% of the draws exactly on each threshold (threshold
+        0.03, body standard deviation 0.015), and each tail had a floor of
+        0.5% probability: at a 4-sigma threshold the normal gives 3.2e-5
+        per tail and the simulation gave 0.0048.
     """
+    if n_body is not None:
+        warnings.warn(
+            "n_body has no effect on parametric_tail_simulation and will be removed; "
+            "pass n_body=None.",
+            FutureWarning,
+            stacklevel=2,
+        )
+    if threshold <= 0 or scale <= 0 or body_std <= 0:
+        raise ValueError(
+            f"threshold, scale and body_std must be positive, got threshold={threshold!r}, "
+            f"scale={scale!r}, body_std={body_std!r}."
+        )
     rng = np.random.default_rng(seed)
 
-    # Tail probability from threshold and body normal
-    tail_prob = float(stats.norm.sf(threshold, loc=body_mean, scale=body_std))
-    tail_prob = max(tail_prob, 0.005)  # floor at 0.5%
+    p_left = float(stats.norm.cdf(-threshold, loc=body_mean, scale=body_std))
+    p_right = float(stats.norm.sf(threshold, loc=body_mean, scale=body_std))
 
     u = rng.random(n_scenarios)
-    left_mask = u < tail_prob
-    right_mask = u > (1 - tail_prob)
+    left_mask = u < p_left
+    right_mask = u > (1.0 - p_right)
     body_mask = ~left_mask & ~right_mask
 
     n_left = int(left_mask.sum())
@@ -161,8 +223,11 @@ def parametric_tail_simulation(
         exc = _gpd_rvs(shape, scale, n_right, rng)
         result[right_mask] = threshold + exc
     if n_mid > 0:
-        vals = rng.normal(body_mean, body_std, n_mid)
-        result[body_mask] = np.clip(vals, -threshold, threshold)
+        a = (-threshold - body_mean) / body_std
+        b = (threshold - body_mean) / body_std
+        result[body_mask] = stats.truncnorm.rvs(
+            a, b, loc=body_mean, scale=body_std, size=n_mid, random_state=rng,
+        )
 
     return result
 
@@ -187,6 +252,10 @@ def historical_bootstrap_evt(
 
     Returns:
         Array of ``n_scenarios`` simulated returns.
+
+    Raises:
+        ValueError: On a constant series, or when either tail holds fewer
+            than five observations beyond its threshold.
     """
     arr = _to_array(returns)
     rng = np.random.default_rng(seed)
@@ -196,24 +265,12 @@ def historical_bootstrap_evt(
 
     body = arr[(arr >= lower_q) & (arr <= upper_q)]
 
-    # Fit GPD to left tail
-    left_tail = arr[arr < lower_q]
-    left_losses = -left_tail
-    if len(left_losses) >= 5:
-        left_shape, _loc, left_scale = stats.genpareto.fit(
-            left_losses - np.min(left_losses), floc=0,
-        )
-    else:
-        left_shape, left_scale = 0.0, float(np.std(left_losses)) if len(left_losses) > 0 else 0.01
-
-    # Fit GPD to right tail
-    right_tail = arr[arr > upper_q]
-    if len(right_tail) >= 5:
-        right_shape, _loc, right_scale = stats.genpareto.fit(
-            right_tail - np.min(right_tail), floc=0,
-        )
-    else:
-        right_shape, right_scale = 0.0, float(np.std(right_tail)) if len(right_tail) > 0 else 0.01
+    # Fit a GPD to each tail's excesses over its threshold. Too few points
+    # in a tail raises: a default shape and scale would be an invention.
+    if np.ptp(arr) == 0:
+        raise ValueError("returns are constant; there is no tail to fit.")
+    left_shape, left_scale = _fit_gpd_tail(lower_q - arr[arr < lower_q], "left tail")
+    right_shape, right_scale = _fit_gpd_tail(arr[arr > upper_q] - upper_q, "right tail")
 
     region_idx = rng.choice(
         3, size=n_scenarios,

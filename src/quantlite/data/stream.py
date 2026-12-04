@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass, field
@@ -137,6 +138,7 @@ class PriceStream:
         self._running = False
         self._task: asyncio.Task[None] | None = None
         self._last_tick_time: dict[str, float] = {}
+        self._warned_no_price: set[str] = set()
         self._exchange: Any = None
 
     def on_tick(self, callback: TickCallback) -> None:
@@ -203,22 +205,50 @@ class PriceStream:
         self._last_tick_time[symbol] = now
         return False
 
-    def _make_tick(self, symbol: str, ticker: dict[str, Any]) -> PriceTick:
+    def _make_tick(self, symbol: str, ticker: dict[str, Any]) -> PriceTick | None:
         """Convert a CCXT ticker dict to a PriceTick.
+
+        A ticker whose ``last`` price is missing, ``None``, NaN or not
+        positive produces no tick. It is logged once per symbol at warning
+        level, with what was received, and the stream carries on.
 
         Args:
             symbol: The trading pair symbol.
             ticker: Raw ticker data from CCXT.
 
         Returns:
-            A ``PriceTick`` instance.
+            A ``PriceTick`` instance, or ``None`` when there is no usable
+            last price.
+
+        Notes:
+            Before QuantLite 1.13 a ticker without ``last`` became a tick at
+            price 0.0 and was delivered to callbacks as a trade at zero; a
+            ticker with ``last=None`` raised inside the loop.
         """
+        raw_last = ticker.get("last")
+        try:
+            last = float(raw_last) if raw_last is not None else math.nan
+        except (TypeError, ValueError):
+            last = math.nan
+        if not (math.isfinite(last) and last > 0):
+            if symbol not in self._warned_no_price:
+                self._warned_no_price.add(symbol)
+                logger.warning(
+                    "No usable last price for %s (received last=%r, bid=%r, ask=%r); "
+                    "ticks without one are skipped.",
+                    symbol,
+                    raw_last,
+                    ticker.get("bid"),
+                    ticker.get("ask"),
+                )
+            return None
+
         ts = ticker.get("timestamp")
         ts = ts / 1000.0 if ts is not None else time.time()
 
         return PriceTick(
             symbol=symbol,
-            price=float(ticker.get("last", 0)),
+            price=last,
             volume=ticker.get("quoteVolume") or ticker.get("baseVolume"),
             bid=ticker.get("bid"),
             ask=ticker.get("ask"),
@@ -311,8 +341,8 @@ class PriceStream:
             while self._running:
                 for symbol in self._symbols:
                     ticker = await self._exchange.watch_ticker(symbol)
-                    if not self._should_throttle(symbol):
-                        tick = self._make_tick(symbol, ticker)
+                    tick = self._make_tick(symbol, ticker)
+                    if tick is not None and not self._should_throttle(symbol):
                         await self._dispatch(tick)
         finally:
             await self._exchange.close()
@@ -340,8 +370,8 @@ class PriceStream:
                 for symbol in self._symbols:
                     try:
                         ticker = self._exchange.fetch_ticker(symbol)
-                        if not self._should_throttle(symbol):
-                            tick = self._make_tick(symbol, ticker)
+                        tick = self._make_tick(symbol, ticker)
+                        if tick is not None and not self._should_throttle(symbol):
                             await self._dispatch(tick)
                     except Exception:
                         logger.warning(

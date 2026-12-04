@@ -33,16 +33,20 @@ def plot_live_feed(
     """Plot a simulated live price feed with bid/ask spread shading.
 
     Args:
-        timestamps: Array of timestamps (or sequential indices).
-        prices: Mid/last prices.
-        bid: Bid prices (optional, for spread shading).
-        ask: Ask prices (optional, for spread shading).
+        timestamps: Array-like of timestamps (or sequential indices).
+        prices: Mid/last prices, any array-like (list, array or Series).
+        bid: Bid prices (optional, for spread shading), any array-like.
+        ask: Ask prices (optional, for spread shading), any array-like.
         symbol: Instrument label.
         figsize: Figure dimensions.
 
     Returns:
         Tuple of (Figure, Axes).
     """
+    timestamps = np.asarray(timestamps)
+    prices = np.asarray(prices)
+    bid = None if bid is None else np.asarray(bid)
+    ask = None if ask is None else np.asarray(ask)
     apply_few_theme()
     fig, ax = plt.subplots(figsize=figsize)
 
@@ -162,7 +166,7 @@ def plot_stream_latency(
         ax.axvline(val, color=c, linewidth=1.8, linestyle="--")
         direct_label(
             ax, val, ax.get_ylim()[1] * (0.95 - i * 0.1),
-            f"  p{int(p)}: {val:.1f} ms",
+            f"  p{p:g}: {val:.1f} ms",
             colour=c,
         )
 

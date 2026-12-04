@@ -64,12 +64,14 @@ Construct portfolio weights with optional regime-aware defensive tilting.
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `returns_df` | DataFrame | required | Asset returns (columns = assets) |
-| `method` | str | "hrp" | "hrp", "min_variance", or "equal_weight" |
+| `method` | str | "hrp" | "hrp", "min_variance" (long-only minimum variance when `regime_aware=False`), or "equal_weight" |
 | `regime_aware` | bool | True | Apply defensive tilting in crisis regimes |
 | `regimes` | np.ndarray or None | None | Regime labels (required if regime_aware) |
 | `defensive_tilt` | float | 0.3 | Tilt magnitude for crisis regimes |
 
 **Returns:** `dict[str, float]` mapping asset names to weights summing to 1.0.
+
+*Changed in 1.13.* `method="min_variance"` with `regime_aware=False` used to clip the negative weights of the unconstrained solution and renormalise, which is not the long-only minimum-variance portfolio: on a four-asset example it gave (0.863, 0, 0, 0.137) where the long-only optimum is (0.823, 0, 0.040, 0.137). It now solves the long-only problem. `tearsheet(..., regimes=...)` now keeps the dates of the return series on its equity curve.
 
 ### `backtest(returns_df, weights, rebalance="daily")`
 
@@ -94,7 +96,7 @@ rest in cash.
 | `total_return` | float | Total percentage return |
 | `annualised_return` | float | Annualised return |
 | `annualised_volatility` | float | Annualised volatility |
-| `sharpe_ratio` | float | Annualised return over annualised volatility |
+| `sharpe_ratio` | float | Sharpe ratio: mean return over its standard deviation, annualised; the same figure `honesty_check` reports |
 | `max_drawdown` | float | Maximum drawdown (negative) |
 | `weights` | dict | The input weights |
 | `rebalance` | str | The schedule used |

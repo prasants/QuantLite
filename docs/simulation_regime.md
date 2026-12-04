@@ -110,8 +110,8 @@ Apply predefined stress scenarios to a return series. Calibrates the shock using
 
 | Shock type | Description |
 |------------|-------------|
-| `"market_crash"` | Sudden drop of `magnitude` spread over the horizon, front-loaded |
-| `"vol_spike"` | Volatility multiplied by `magnitude`; returns become erratic |
+| `"market_crash"` | Sudden drop of `magnitude` spread over the horizon, front-loaded; with no noise the compounded return is exactly `-magnitude` (`magnitude` is below 1) |
+| `"vol_spike"` | Volatility multiplied by `magnitude`; the mean return is also halved |
 | `"correlation_breakdown"` | Diversification benefit disappears; returns become more negative with higher variance |
 | `"liquidity_freeze"` | Returns compressed towards zero with occasional large drops |
 
@@ -170,6 +170,8 @@ reverse_stress_test(
     target_loss: float,
     n_scenarios: int = 50000,
     seed: int = 42,
+    *,
+    horizon: int = 21,
 ) -> dict
 ```
 
@@ -183,6 +185,7 @@ Find scenarios that produce a specific loss level. Simulates many paths via boot
 | `target_loss` | float | Target cumulative loss (negative, e.g. `-0.20` for 20% drawdown) |
 | `n_scenarios` | int | Number of scenarios to simulate (default 50,000) |
 | `seed` | int | Random seed |
+| `horizon` | int | Path length in periods, keyword-only (default 21) |
 
 **Returns:** Dictionary with keys:
 

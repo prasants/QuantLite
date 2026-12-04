@@ -138,7 +138,7 @@ factor_attribution(
 ) -> dict
 ```
 
-Decomposes total returns into factor contributions and unexplained (alpha) return.
+Decomposes the mean return into factor contributions and an unexplained part.
 
 **Parameters:**
 
@@ -154,9 +154,9 @@ Decomposes total returns into factor contributions and unexplained (alpha) retur
 |-----|-------------|
 | `alpha` | Regression intercept |
 | `factor_contributions` | Dict mapping factor name to mean return contribution |
-| `unexplained` | Mean return not explained by factors |
+| `unexplained` | Mean return less the factor contributions (equal to the regression intercept) |
 | `r_squared` | Model R-squared |
-| `total_return` | Mean total return |
+| `total_return` | Mean return per period (not annualised) |
 
 **Example:**
 

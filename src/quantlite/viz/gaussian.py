@@ -50,6 +50,11 @@ def plot_versus_gaussian(
 
     Returns:
         Tuple of (Figure, Axes).
+
+    Notes:
+        Before QuantLite 1.13 the title rounded the level to a whole percent, so
+        ``alpha=0.025`` (a 97.5% level) was titled "98% CVAR". The title now
+        shows the level with the decimals it needs.
     """
     if metric not in ("var", "cvar", "sigma_move"):
         raise ValueError(
@@ -96,7 +101,7 @@ def plot_versus_gaussian(
             ax, (left_x + right_x) / 2.0, top * 0.80, gap_text,
             colour=FEW_PALETTE["negative"], ha="center",
         )
-        level = f"{(1.0 - alpha):.0%} {metric.upper()}"
+        level = f"{(1.0 - alpha) * 100:g}% {metric.upper()}"
     else:
         lo = result.mean - k * result.volatility
         hi = result.mean + k * result.volatility

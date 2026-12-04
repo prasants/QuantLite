@@ -127,6 +127,17 @@ def _compute_transition_matrix(labels: np.ndarray) -> pd.DataFrame:
     return pd.DataFrame(probs, index=idx, columns=idx)
 
 
+def _period_words(freq: int) -> tuple[str, str]:
+    """Return the adjective and plural noun for one period at ``freq`` periods a year."""
+    if freq in (252, 365):
+        return "daily", "days"
+    if freq == 52:
+        return "weekly", "weeks"
+    if freq == 12:
+        return "monthly", "months"
+    return "per period", "periods"
+
+
 def generate_narrative(
     returns: pd.Series | np.ndarray,
     regime_labels: np.ndarray,
@@ -136,12 +147,18 @@ def generate_narrative(
 ) -> RegimeNarrative:
     """Generate a human-readable narrative explaining regime detection results.
 
+    Regime names are relative: they rank the regimes against each other by
+    volatility and mean return, so of two regimes the one with the higher
+    volatility is named for it however small the difference.
+
     Args:
         returns: Array or Series of portfolio/asset returns.
         regime_labels: Array of integer regime labels (same length as returns).
         detail_level: One of ``"brief"``, ``"standard"``, or ``"detailed"``.
         dates: Optional datetime index for date-aware narratives.
-        freq: Annualisation frequency (default 252 for daily).
+        freq: Annualisation frequency (default 252 for daily). It also
+            sets the wording: "daily" for 252 or 365, "weekly" for 52,
+            "monthly" for 12, and "per period" otherwise.
 
     Returns:
         ``RegimeNarrative`` with summary text and supporting statistics.
@@ -207,7 +224,7 @@ def generate_narrative(
 
     # Build narrative
     summary = _build_narrative(
-        regime_stats_list, trans_matrix, current_regime, detail_level, dates, labels
+        regime_stats_list, trans_matrix, current_regime, detail_level, dates, labels, freq
     )
 
     return RegimeNarrative(
@@ -226,8 +243,10 @@ def _build_narrative(
     level: str,
     dates: pd.DatetimeIndex | None,
     labels: np.ndarray,
+    freq: int = 252,
 ) -> str:
     """Build narrative text at the specified detail level."""
+    period_adj, _ = _period_words(freq)
     n_regimes = len(stats)
     current_stat = next(s for s in stats if s.label == current)
 
@@ -247,7 +266,7 @@ def _build_narrative(
     stats_lines = []
     for s in stats:
         stats_lines.append(
-            f"Regime {s.label} ({s.name}): mean daily return {s.mean_return:.4%}, "
+            f"Regime {s.label} ({s.name}): mean {period_adj} return {s.mean_return:.4%}, "
             f"annualised volatility {s.volatility:.1%}, "
             f"average duration {s.mean_duration:.0f} periods, "
             f"Sharpe ratio {s.sharpe:.2f}."
@@ -294,6 +313,8 @@ def transition_narrative(
     regime_labels: np.ndarray,
     dates: pd.DatetimeIndex | None = None,
     regime_names: dict[int, str] | None = None,
+    *,
+    freq: int = 252,
 ) -> str:
     """Generate a narrative focused on regime transitions.
 
@@ -301,12 +322,16 @@ def transition_narrative(
         regime_labels: Array of regime labels.
         dates: Optional datetime index.
         regime_names: Optional mapping of regime label to name.
+        freq: Periods per year, which sets the unit in the text ("days"
+            for 252 or 365, "weeks" for 52, "months" for 12, otherwise
+            "periods").
 
     Returns:
         Human-readable string describing regime transitions.
     """
     labels = np.asarray(regime_labels)
     durations = _compute_durations(labels)
+    _, period_noun = _period_words(freq)
 
     if regime_names is None:
         regime_names = {int(lbl): f"Regime {lbl}" for lbl in sorted(set(labels))}
@@ -325,7 +350,7 @@ def transition_narrative(
 
             transitions.append(
                 f"Regime shifted from {from_name} to {to_name} on {date_str}. "
-                f"Historical {to_name} periods lasted an average of {avg_dur:.0f} days."
+                f"Historical {to_name} periods lasted an average of {avg_dur:.0f} {period_noun}."
             )
 
     if not transitions:

@@ -1,7 +1,8 @@
 """Speed benchmarks for QuantLite operations.
 
-Times key operations across different data sizes and compares
-against naive baseline implementations.
+Times key operations across different data sizes. Each row times the
+same statistic computed by QuantLite and by a plain numpy or scipy
+implementation of that statistic.
 """
 
 from __future__ import annotations
@@ -22,7 +23,9 @@ from ..risk.metrics import cvar, value_at_risk
 # ---------------------------------------------------------------------------
 
 def _naive_var(returns: np.ndarray, alpha: float = 0.05) -> float:
-    """Naive historical VaR via simple percentile.
+    """Cornish-Fisher VaR written directly in numpy.
+
+    The same statistic as ``value_at_risk(returns, alpha, "cornish-fisher")``.
 
     Args:
         returns: Return series.
@@ -31,11 +34,25 @@ def _naive_var(returns: np.ndarray, alpha: float = 0.05) -> float:
     Returns:
         VaR estimate.
     """
-    return float(np.percentile(returns, alpha * 100))
+    x = np.asarray(returns, dtype=float)
+    mu = float(np.mean(x))
+    sigma = float(np.std(x, ddof=1))
+    centred = x - mu
+    sigma0 = float(np.std(x))
+    skew = float(np.mean(centred**3)) / sigma0**3
+    kurt = float(np.mean(centred**4)) / sigma0**4 - 3.0
+    z = float(stats.norm.ppf(alpha))
+    z_cf = (
+        z
+        + (z**2 - 1) * skew / 6
+        + (z**3 - 3 * z) * kurt / 24
+        - (2 * z**3 - 5 * z) * skew**2 / 36
+    )
+    return mu + sigma * z_cf
 
 
 def _naive_cvar(returns: np.ndarray, alpha: float = 0.05) -> float:
-    """Naive CVaR via simple mean of tail.
+    """Historical CVaR written directly in numpy (mean of the tail).
 
     Args:
         returns: Return series.
@@ -49,17 +66,23 @@ def _naive_cvar(returns: np.ndarray, alpha: float = 0.05) -> float:
     return float(np.mean(tail)) if len(tail) > 0 else threshold
 
 
-def _naive_evt(returns: np.ndarray) -> float:
-    """Naive EVT: just fit a normal and return the 99th percentile loss.
+def _naive_evt(returns: np.ndarray) -> tuple[float, float]:
+    """GPD fit written directly in scipy.
+
+    The same statistic as ``fit_gpd(returns)``: a Generalised Pareto fit by
+    maximum likelihood to the losses above their 95th percentile.
 
     Args:
         returns: Return series.
 
     Returns:
-        Extreme loss estimate.
+        Tuple of (shape, scale).
     """
-    mu, sigma = np.mean(returns), np.std(returns)
-    return float(mu + sigma * stats.norm.ppf(0.01))
+    losses = -np.asarray(returns, dtype=float)
+    threshold = np.percentile(losses, 95)
+    exceedances = losses[losses > threshold] - threshold
+    shape, _loc, scale = stats.genpareto.fit(exceedances, floc=0)
+    return float(shape), float(scale)
 
 
 # ---------------------------------------------------------------------------
@@ -140,11 +163,25 @@ def run_speed_benchmarks(
 
     Returns:
         List of ``SpeedResult`` objects.
+
+    Raises:
+        ValueError: If an operation name is not one of the options.
+
+    Notes:
+        Before QuantLite 1.13 the VaR row timed Cornish-Fisher VaR against a
+        plain percentile and the EVT row timed a GPD fit against a normal
+        quantile, which are different statistics. Each row now times the
+        same statistic on both sides. The full pipeline runs the EVT step on
+        both sides only when there are at least 500 observations.
     """
+    valid = ("var", "cvar", "evt_fitting", "full_pipeline")
     if sizes is None:
         sizes = [100, 1_000, 10_000, 100_000]
     if operations is None:
-        operations = ["var", "cvar", "evt_fitting", "full_pipeline"]
+        operations = list(valid)
+    unknown = [o for o in operations if o not in valid]
+    if unknown:
+        raise ValueError(f"Unknown operation(s) {unknown}. Choose from {list(valid)}.")
 
     results = []
 
@@ -157,7 +194,7 @@ def run_speed_benchmarks(
             )
             bl_time = _time_operation(_naive_var, data, 0.05, repeats=repeats)
             results.append(SpeedResult(
-                operation="VaR (Cornish-Fisher vs percentile)",
+                operation="VaR (Cornish-Fisher, QuantLite vs numpy)",
                 data_size=n,
                 quantlite_time=ql_time,
                 baseline_time=bl_time,
@@ -168,7 +205,7 @@ def run_speed_benchmarks(
             ql_time = _time_operation(cvar, data, 0.05, repeats=repeats)
             bl_time = _time_operation(_naive_cvar, data, 0.05, repeats=repeats)
             results.append(SpeedResult(
-                operation="CVaR (QuantLite vs naive)",
+                operation="CVaR (historical, QuantLite vs numpy)",
                 data_size=n,
                 quantlite_time=ql_time,
                 baseline_time=bl_time,
@@ -179,7 +216,7 @@ def run_speed_benchmarks(
                 ql_time = _time_operation(fit_gpd, data, repeats=repeats)
                 bl_time = _time_operation(_naive_evt, data, repeats=repeats)
                 results.append(SpeedResult(
-                    operation="EVT fitting (GPD vs Gaussian)",
+                    operation="EVT fitting (GPD, QuantLite vs scipy)",
                     data_size=n,
                     quantlite_time=ql_time,
                     baseline_time=bl_time,
@@ -196,7 +233,8 @@ def run_speed_benchmarks(
             def _naive_pipeline(d: np.ndarray) -> None:
                 _naive_var(d, 0.05)
                 _naive_cvar(d, 0.05)
-                _naive_evt(d)
+                if len(d) >= 500:
+                    _naive_evt(d)
 
             ql_time = _time_operation(_full_pipeline, data, repeats=repeats)
             bl_time = _time_operation(_naive_pipeline, data, repeats=repeats)

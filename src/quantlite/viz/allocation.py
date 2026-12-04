@@ -280,33 +280,47 @@ def plot_view_confidence(
 def plot_bl_frontier(
     returns_df: pd.DataFrame,
     regime_portfolios: dict[str, tuple[float, float]],
-    n_points: int = 100,
-    title: str = "Efficient Frontier with Regime BL Portfolios",
+    n_points: int = 5000,
+    title: str = "Random Long-Only Portfolios with Regime BL Portfolios",
     save_path: str | None = None,
+    *,
+    freq: int = 252,
 ) -> Figure:
-    """Efficient frontier with regime-conditional BL portfolios marked.
+    """Cloud of random long-only portfolios with regime BL portfolios marked.
+
+    The grey cloud is ``n_points`` portfolios with weights drawn uniformly from
+    the long-only simplex (Dirichlet with unit concentration). It shows the
+    reachable risk and return region; it is not an efficient frontier.
 
     Args:
         returns_df: DataFrame of asset returns.
         regime_portfolios: Dict mapping label to (risk, return) tuples.
-        n_points: Number of frontier points.
+        n_points: Number of random long-only portfolios drawn.
         title: Chart title.
         save_path: If provided, save the figure to this path.
+        freq: Periods per year used to annualise returns and risk.
 
     Returns:
         Matplotlib Figure.
+
+    Notes:
+        Before QuantLite 1.13 ``n_points`` was ignored and the cloud always held
+        5000 portfolios whatever value was passed (``n_points=50`` still drew
+        5000). The default is now 5000, which keeps the old picture.
     """
+    if n_points < 1:
+        raise ValueError(f"n_points must be at least 1, got {n_points}; pass a positive count.")
     apply_few_theme()
     fig, ax = plt.subplots(figsize=(12, 6))
 
     # Compute simple frontier via random portfolios
-    mu = returns_df.mean().to_numpy(dtype=float) * 252
-    cov = returns_df.cov().to_numpy(dtype=float) * 252
+    mu = returns_df.mean().to_numpy(dtype=float) * freq
+    cov = returns_df.cov().to_numpy(dtype=float) * freq
     n_assets = len(mu)
 
     risks, rets = [], []
     rng = np.random.RandomState(42)
-    for _ in range(5000):
+    for _ in range(n_points):
         w = rng.dirichlet(np.ones(n_assets))
         ret = float(w @ mu)
         risk = float(np.sqrt(w @ cov @ w))
@@ -343,13 +357,21 @@ def plot_kelly_drawdown_control(
 
     Args:
         equity_curves: Dict mapping strategy name to equity array.
-        drawdown_threshold: If provided, draw a reference line.
+        drawdown_threshold: If provided, a dashed reference line is drawn at the
+            starting value of the first curve less this fraction (``0.2`` or
+            ``-0.2`` both mean 20%). It is a fixed floor below the start, not a
+            floor that follows each curve's running peak.
         title: Chart title.
         save_path: If provided, save the figure to this path.
 
     Returns:
         Matplotlib Figure.
     """
+    if drawdown_threshold is not None and not 0 < abs(drawdown_threshold) < 1:
+        raise ValueError(
+            f"drawdown_threshold must be a fraction between 0 and 1 (or its negative), "
+            f"got {drawdown_threshold}; for a 20% limit pass 0.2."
+        )
     apply_few_theme()
     fig, ax = plt.subplots(figsize=(12, 6))
 
@@ -374,6 +396,16 @@ def plot_kelly_drawdown_control(
         placed.append(y)
         ax.text(x_pos, y, f"  {name}",
                 color=colour, fontsize=10, va="center")
+
+    if drawdown_threshold is not None:
+        first = next(iter(equity_curves.values()))
+        limit = abs(drawdown_threshold)
+        level = float(first[0]) * (1.0 - limit)
+        ax.axhline(level, color=FEW_PALETTE["negative"], linewidth=1.0, linestyle="--",
+                   zorder=1)
+        ax.text(0.01, level, f"Drawdown limit: {limit:.0%} below start",
+                transform=ax.get_yaxis_transform(), color=FEW_PALETTE["negative"],
+                fontsize=9, va="bottom")
 
     ax.set_xlabel("Period")
     ax.set_ylabel("Portfolio Value ($)")
@@ -523,7 +555,9 @@ def plot_ensemble_weights(
     """Stacked bar showing blended weights with per-strategy contributions.
 
     Args:
-        blended_weights: Final blended weights.
+        blended_weights: Final blended weights. The bars are drawn from the
+            strategy weights and allocations, so this must equal the blend they
+            imply.
         strategy_allocations: Per-strategy weight dicts.
         strategy_weights: Weight given to each strategy in the blend.
         title: Chart title.
@@ -531,7 +565,25 @@ def plot_ensemble_weights(
 
     Returns:
         Matplotlib Figure.
+
+    Raises:
+        ValueError: If ``blended_weights`` differs for any asset by more than 1e-6
+            from the sum over strategies of strategy weight times allocation.
     """
+    for asset in dict.fromkeys([*blended_weights, *(a for d in strategy_allocations.values()
+                                                  for a in d)]):
+        implied = sum(
+            strategy_weights.get(s, 0.0) * strategy_allocations[s].get(asset, 0.0)
+            for s in strategy_allocations
+        )
+        given = blended_weights.get(asset, 0.0)
+        if abs(implied - given) > 1e-6:
+            raise ValueError(
+                f"blended_weights disagrees with the strategies for asset {asset!r}: "
+                f"given {given:.6f}, implied by strategy_weights and strategy_allocations "
+                f"{implied:.6f}. Pass the blend the strategies produce."
+            )
+
     apply_few_theme()
     fig, ax = plt.subplots(figsize=(12, 6))
 
@@ -566,18 +618,36 @@ def plot_walkforward_folds(
     total_periods: int,
     title: str = "Walk-Forward Folds: In-Sample and Out-of-Sample Windows",
     save_path: str | None = None,
+    *,
+    score_name: str | None = None,
 ) -> Figure:
-    """Timeline showing IS/OOS windows with per-fold Sharpe.
+    """Timeline showing IS/OOS windows with the out-of-sample score per fold.
 
     Args:
-        folds: List of ``WalkForwardFold`` objects.
-        total_periods: Total number of periods in the dataset.
+        folds: List of ``WalkForwardFold`` objects, or a ``WalkForwardResult``
+            (whose ``scoring_function`` names the score).
+        total_periods: Total number of periods in the dataset. The x-axis runs
+            from 0 to this value (or to the last fold's end, if that is later).
         title: Chart title.
         save_path: If provided, save the figure to this path.
+        score_name: Name printed beside each fold's score. Defaults to the
+            result's ``scoring_function`` when ``folds`` is a result, otherwise
+            to ``"score"``.
 
     Returns:
         Matplotlib Figure.
+
+    Notes:
+        Before QuantLite 1.13 the label always read "Sharpe", even when the run
+        was scored by Sortino or a custom function, and ``total_periods`` was
+        ignored (with ``total_periods=1000`` and a last fold ending at 150 the
+        axis stopped at 157.5).
     """
+    if score_name is None:
+        score_name = getattr(folds, "scoring_function", None)
+    if hasattr(folds, "folds"):
+        folds = folds.folds
+    label_name = score_name if score_name else "score"
     apply_few_theme()
     fig, ax = plt.subplots(figsize=(14, max(4, len(folds) * 0.6 + 1)))
 
@@ -590,9 +660,11 @@ def plot_walkforward_folds(
         ax.barh(y, fold.oos_end - fold.oos_start, left=fold.oos_start,
                 height=0.4, color=FEW_PALETTE["secondary"], alpha=0.8)
         # Score label
-        ax.text(fold.oos_end + 2, y, f"Sharpe: {fold.oos_score:.2f}",
+        ax.text(fold.oos_end + 2, y, f"{label_name}: {fold.oos_score:.2f}",
                 va="center", fontsize=9, color=FEW_PALETTE["grey_dark"])
 
+    right = max([total_periods] + [fold.oos_end for fold in folds])
+    ax.set_xlim(0, right * 1.1)
     ax.set_xlabel("Period")
     ax.set_ylabel("Fold")
     ax.set_yticks(range(len(folds)))

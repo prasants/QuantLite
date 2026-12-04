@@ -112,6 +112,11 @@ class DCCFit(Explainable):
     correlations revert to: the correlation of the standardised returns.
     It is not the time average of the correlation path, which spends its
     long calm spells below that level and its short crises above it.
+
+    ``loglik`` and ``loglik_constant`` hold only the correlation part of the
+    log-likelihood, without the ``z'z`` term and constants. Their difference
+    (the likelihood-ratio statistic) is right; the levels are not a full
+    log-likelihood and should not be compared with other models' figures.
     """
 
     names: tuple[str, ...]
@@ -228,6 +233,14 @@ class DCCFit(Explainable):
 
     def stress_correlation(self, quantile: float = 0.05, weights: Any = None) -> tuple[float, float]:
         """Average pairwise correlation overall, and on the worst days.
+
+        This is one of three quantities called stress correlation in
+        QuantLite. Here the stress days are the worst 5% (by default) for
+        the portfolio, equal-weight unless ``weights`` is given. The other two
+        are ``quantlite.dependency.correlation.stress_correlation`` (periods
+        when any asset is in its own tail) and
+        ``correlation_breakdown_test`` (the worst 25% of the equal-weight
+        portfolio).
 
         Returns
         -------

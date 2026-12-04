@@ -163,6 +163,54 @@ def _checks() -> list[tuple[str, str, float, int | None, Callable[[], float]]]:
         low = np.full(30, 100.0)
         return parkinson(low * math.exp(0.02), low, freq=1)
 
+    def ratio(which: str) -> float:
+        from .metrics import sharpe_ratio
+        from .risk.metrics import sortino_ratio
+
+        r = [0.02, -0.01, 0.02, -0.01]
+        return sharpe_ratio(r, freq=1) if which == "sharpe" else sortino_ratio(r, freq=1)
+
+    def kelly_coin() -> float:
+        from .portfolio.optimisation import kelly_criterion
+
+        return kelly_criterion([0.20, -0.10])
+
+    def first_period_drawdown() -> float:
+        from .metrics import max_drawdown
+
+        return -max_drawdown([-0.10, 0.05])
+
+    def black_scholes(kind: str) -> float:
+        from .instruments.option_pricing import black_scholes_call, black_scholes_put
+
+        price = black_scholes_call if kind == "call" else black_scholes_put
+        return price(42.0, 40.0, 0.5, 0.10, 0.20)
+
+    def par_yield() -> float:
+        from .instruments.bond_pricing import bond_yield_to_maturity
+
+        return bond_yield_to_maturity(100.0, 0.05, 100.0, 10, tol=1e-12)
+
+    def equal_bets() -> float:
+        from .diversification import effective_number_of_bets
+
+        return float(effective_number_of_bets(np.full(4, 0.25), np.eye(4)))
+
+    def gumbel_tail() -> float:
+        from .dependency.copulas import GumbelCopula
+
+        copula = GumbelCopula()
+        copula.theta = 2.0
+        return copula.upper_tail_dependence()
+
+    def star_hub() -> float:
+        from .network import eigenvector_centrality
+
+        star = np.zeros((5, 5))
+        star[0, 1:] = 1.0
+        star[1:, 0] = 1.0
+        return float(eigenvector_centrality(star)[0])
+
     return [
         ("DSR example: luck threshold SR0", _DSR_PAPER, 0.1132, 4,
          lambda: expected_max_sharpe(100, 1250, sharpe_variance=v)),
@@ -199,6 +247,26 @@ def _checks() -> list[tuple[str, str, float, int | None, Callable[[], float]]]:
          lambda: kelly("growth")),
         ("Parkinson vol, ln(H/L) = 0.02", "Parkinson (1980): sigma = x / (2 sqrt(ln 2))",
          0.02 / (2 * math.sqrt(math.log(2))), None, parkinson_vol),
+        ("Sharpe ratio of +2%, -1%, +2%, -1%", "Sharpe (1994): mean over standard deviation = 1/sqrt(12)",
+         1 / math.sqrt(12), None, lambda: ratio("sharpe")),
+        ("Sortino ratio of the same returns", "Sortino and Price (1994): mean over downside deviation = 1/sqrt(2)",
+         1 / math.sqrt(2), None, lambda: ratio("sortino")),
+        ("Kelly fraction, coin paying +20% or -10%", "Thorp (2006): f* = (pa - qb) / (ab)", 2.5, None,
+         kelly_coin),
+        ("Drawdown of -10% then +5%", "Measured from the starting value", 0.10, None, first_period_drawdown),
+        ("Black-Scholes call: S 42, K 40, r 10%, vol 20%, 6 months",
+         "Hull, Options, Futures, and Other Derivatives, Black-Scholes-Merton example", 4.76, 2,
+         lambda: black_scholes("call")),
+        ("Black-Scholes put, same inputs",
+         "Hull, Options, Futures, and Other Derivatives, Black-Scholes-Merton example", 0.81, 2,
+         lambda: black_scholes("put")),
+        ("Yield of a 10-year 5% bond priced at par", "A par bond yields its coupon", 0.05, None, par_yield),
+        ("Effective number of bets, 4 equal uncorrelated bets", "Meucci (2009), Managing Diversification",
+         4.0, None, equal_bets),
+        ("Gumbel copula upper tail dependence, theta = 2", "Nelsen (2006): 2 - 2^(1/theta)",
+         2 - math.sqrt(2), None, gumbel_tail),
+        ("Eigenvector centrality of the hub of a 5-node star", "Leading eigenvector, shares summing to 1: 1/3",
+         1 / 3, None, star_hub),
     ]
 
 

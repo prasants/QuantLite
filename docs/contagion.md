@@ -37,7 +37,7 @@ Compute CoVaR: the Value at Risk of asset B conditional on asset A being at its 
 | `returns_a` | array-like | Return series for the conditioning asset |
 | `returns_b` | array-like | Return series for the target asset |
 | `alpha` | float | Significance level for VaR (default 0.05) |
-| `method` | str | `"quantile"` for conditional quantile, `"regression"` for OLS approximation |
+| `method` | str | `"quantile"`: B's quantile over the periods when A is at or below its VaR (Girardi and Ergun, 2013). `"regression"`: B's quantile given A exactly at its VaR, by quantile regression (Adrian and Brunnermeier, 2016). The two condition on different events and give different numbers |
 
 **Returns:** Dictionary with keys:
 
@@ -208,7 +208,7 @@ granger_causality(
 ) -> dict
 ```
 
-Test Granger causality in both directions between two return series. Uses OLS regression to test whether lagged values of A predict B beyond B's own lags, and vice versa. The optimal lag is selected by AIC.
+Test Granger causality in both directions between two return series. Regresses each series on `max_lag` of its own lags and `max_lag` lags of the other, and tests with an F-test whether the other series' lags are jointly zero. Before 1.13 the lag was picked by AIC from the regression under test, which raised the false-alarm rate on independent noise to 8% to 10% at the 5% level; the joint test holds 5%.
 
 **Parameters:**
 
@@ -224,7 +224,8 @@ Test Granger causality in both directions between two return series. Uses OLS re
 |-----|-------------|
 | `f_statistic` | F-test statistic |
 | `p_value` | P-value for the null hypothesis of no Granger causality |
-| `optimal_lag` | Lag selected by AIC |
+| `lag` | The lag order tested (`max_lag`) |
+| `optimal_lag` | The same number, kept for compatibility |
 | `direction` | Direction label (`"a_to_b"` or `"b_to_a"`) |
 
 **Interpretation:**
@@ -257,10 +258,14 @@ causal_network(
     returns_df: pandas.DataFrame,
     max_lag: int = 5,
     significance: float = 0.05,
+    *,
+    correction: str = "holm",
 ) -> dict
 ```
 
 Build a directed causal graph from pairwise Granger causality tests across all assets. Each significant relationship becomes a directed edge in the network.
+
+With `n` assets there are `n * (n - 1)` tests. Testing each at 5% on its own finds edges among unrelated series: with 6 independent assets about four samples in five show one or more. `correction` judges the tests together. The default, Holm's rule, keeps the chance of any false edge in the whole network at `significance`; on the same independent series about 5% of samples show an edge, and a real lead of moderate size is still found more than 99 times in 100.
 
 **Parameters:**
 
@@ -268,13 +273,15 @@ Build a directed causal graph from pairwise Granger causality tests across all a
 |-----------|------|-------------|
 | `returns_df` | DataFrame | Asset returns, one column per asset |
 | `max_lag` | int | Maximum number of lags to test (default 5) |
-| `significance` | float | P-value threshold for including an edge (default 0.05) |
+| `significance` | float | Error rate for the whole network (default 0.05) |
+| `correction` | str | `"holm"` (default) and `"bonferroni"` bound the chance of any false edge; `"fdr_bh"` bounds the expected share of false edges; `"none"` tests each edge on its own, as before 1.13 |
 
 **Returns:** Dictionary with:
 
 | Key | Description |
 |-----|-------------|
-| `edges` | List of `(source, target, p_value, lag)` tuples |
+| `edges` | List of `(source, target, p_value, lag)` tuples; the p-value is the test's own, before correction |
+| `p_values` | NumPy array of every test's p-value, row causing column |
 | `adjacency_matrix` | NumPy array (1.0 where significant, 0.0 otherwise) |
 | `nodes` | List of column names |
 
@@ -312,5 +319,6 @@ for src, tgt, p, lag in network["edges"]:
 
 - Granger causality tests linear predictability only; it does not imply true economic causation
 - CoVaR with the quantile method can be noisy with fewer than 500 observations
-- The regression method for CoVaR assumes a linear relationship in the tails, which may not hold
+- The regression method for CoVaR assumes B's quantile is linear in A, which may not hold in the far tail
+- CoVaR and Delta CoVaR are returns, so losses are negative: a more negative Delta CoVaR means A's distress moves B's tail further
 - Causal network construction is O(n^2) in the number of assets; consider pruning large universes

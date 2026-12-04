@@ -166,8 +166,11 @@ def stress_test_scenario(
 
     Supported shock types:
 
-    - ``"market_crash"``: sudden drop of ``magnitude`` spread over horizon
-    - ``"vol_spike"``: volatility multiplied by ``magnitude``
+    - ``"market_crash"``: sudden drop of ``magnitude`` spread over horizon,
+      front-loaded, so that with no noise the compounded return is exactly
+      ``-magnitude``
+    - ``"vol_spike"``: volatility multiplied by ``magnitude``. The mean
+      return is also halved, which is part of the scenario.
     - ``"correlation_breakdown"``: not applicable to single series;
       returns impact assuming diversification fails
     - ``"liquidity_freeze"``: returns compressed toward zero with
@@ -177,8 +180,9 @@ def stress_test_scenario(
         returns: Historical return series (used to calibrate baseline).
         shock_type: One of ``"market_crash"``, ``"vol_spike"``,
             ``"correlation_breakdown"``, ``"liquidity_freeze"``.
-        magnitude: Severity of the shock. For crash: total loss fraction.
-            For vol_spike: volatility multiplier. For others: scaling.
+        magnitude: Severity of the shock. For crash: total loss fraction,
+            at least 0 and below 1. For vol_spike: volatility multiplier.
+            For others: scaling.
         horizon: Number of periods over which the shock unfolds.
 
     Returns:
@@ -190,6 +194,17 @@ def stress_test_scenario(
         - ``"shock_type"``: echo of input
         - ``"magnitude"``: echo of input
         - ``"horizon"``: echo of input
+
+    Raises:
+        ValueError: For an unknown ``shock_type``, or a market crash whose
+            magnitude is not below 1 in absolute value.
+
+    Notes:
+        Before QuantLite 1.13 a market crash split the loss arithmetically
+        and then compounded it, so a magnitude of 0.2 with no noise gave a
+        path return of -18.23%, not -20%. The split is now made in log
+        space and the compounded return is exactly ``-magnitude`` before
+        noise is added.
     """
     arr = _to_array(returns)
     hist_mean = float(np.mean(arr))
@@ -207,7 +222,12 @@ def stress_test_scenario(
         # Distribute the crash over the horizon with front-loading
         weights = np.exp(-np.linspace(0, 2, horizon))
         weights /= weights.sum()
-        daily_shocks = -abs(magnitude) * weights
+        if abs(magnitude) >= 1.0:
+            raise ValueError(
+                f"a market_crash magnitude is a loss fraction below 1, got {magnitude!r}; "
+                "use 0.2 for a 20% loss."
+            )
+        daily_shocks = np.exp(weights * np.log1p(-abs(magnitude))) - 1.0
         noise = rng.normal(0, hist_std * 0.5, horizon)
         stressed = daily_shocks + noise
 
@@ -280,6 +300,8 @@ def reverse_stress_test(
     target_loss: float,
     n_scenarios: int = 50000,
     seed: int = 42,
+    *,
+    horizon: int = 21,
 ) -> ReverseStressResult:
     """Find scenarios that produce a specific loss level.
 
@@ -293,6 +315,7 @@ def reverse_stress_test(
             for a 20% drawdown).
         n_scenarios: Number of scenarios to simulate.
         seed: Random seed.
+        horizon: Path length in periods (default 21).
 
     Returns:
         Dictionary with:
@@ -310,9 +333,11 @@ def reverse_stress_test(
         - ``"horizon"``: path length in periods
 
     Raises:
-        ValueError: With fewer than 100 scenarios, or a target that is not
-            a loss between 0 and -100%.
+        ValueError: With fewer than 100 scenarios, a horizon below 1, or a
+            target that is not a loss between 0 and -100%.
     """
+    if horizon < 1:
+        raise ValueError(f"horizon must be at least 1 period, got {horizon}.")
     if n_scenarios < 100:
         raise ValueError(f"n_scenarios must be at least 100, got {n_scenarios}.")
     if not -1.0 < target_loss < 0.0:
@@ -320,8 +345,6 @@ def reverse_stress_test(
     arr = _to_array(returns)
     rng = np.random.default_rng(seed)
 
-    # Use a 21-day horizon for the reverse stress test
-    horizon = 21
     n_closest = min(50, n_scenarios // 100)
 
     # Bootstrap daily returns
@@ -449,7 +472,7 @@ def simulation_summary(
     terminal_probs = {}
     for label, threshold in ruin_levels.items():
         ruin_probs[label] = float(np.mean(lowest <= threshold))
-        terminal_probs[label] = float(np.mean(terminal < threshold))
+        terminal_probs[label] = float(np.mean(terminal <= threshold))
 
     return SimulationSummary(
         var=var_dict,

@@ -77,6 +77,8 @@ best = select_best_copula(data)
 print(f"Best copula: {best.name} (AIC={best.aic:.1f}, BIC={best.bic:.1f})")
 ```
 
+A family that cannot be fitted is listed in `best.failures` with the reason; if every family fails, `select_best_copula` raises `RuntimeError` naming each reason. The Student-t degrees of freedom are searched within 2.1 to 100. The Student-t correlation comes from Kendall's tau (`rho = sin(pi tau / 2)`). The Clayton and Gumbel fits warn when Kendall's tau is not positive, because those families cannot represent negative dependence. The Frank fit solves for Kendall's tau up to 0.99 and warns beyond it.
+
 ### Simulation from Fitted Copulas
 
 ```python
@@ -189,9 +191,11 @@ HRP (Lopez de Prado, 2016) builds portfolio weights using hierarchical clusterin
 ### The Algorithm
 
 1. Compute the correlation distance matrix: d(i,j) = sqrt(0.5 * (1 - rho(i,j)))
-2. Hierarchically cluster assets by distance
+2. Hierarchically cluster assets by distance (single linkage)
 3. Quasi-diagonalise the covariance matrix (reorder by cluster leaves)
 4. Recursively bisect, allocating weight inversely proportional to cluster variance
+
+By default step 2 clusters on `d` itself. The paper clusters on the Euclidean distance between the columns of `d`; pass `distance="paper"` to `hrp_weights` or `hierarchical_cluster` for that version. Both are in use, and the weights can differ between them (by up to 0.09 on an 8-asset example).
 
 ```python
 from quantlite.dependency.clustering import (

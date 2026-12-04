@@ -26,7 +26,7 @@ df = fetch("my_data.csv", source="local")
 
 Every call returns a pandas DataFrame with:
 
-- A timezone-aware `DatetimeIndex`
+- A timezone-aware `DatetimeIndex` in UTC. Daily data keeps its local calendar date, stamped at midnight UTC, so a New York equity frame and a UTC crypto frame for the same dates share an index. Intraday data is converted to UTC.
 - Lowercase columns: `open`, `high`, `low`, `close`, `volume`
 - No fully-NaN rows, sorted by date
 - A `.attrs["metadata"]` dict containing source, symbol, frequency, and fetch time
@@ -90,6 +90,9 @@ df = fetch("ETH/USD", source="ccxt", exchange="coinbase", timeframe="1h", limit=
 - `exchange` (str): Exchange identifier, default `"binance"`.
 - `timeframe` (str): Candle interval, default `"1d"`.
 - `limit` (int): Number of candles to fetch, default `1000`.
+- `since` (int, str, date or Timestamp): First candle to fetch. An int is Unix milliseconds; a date or string is read with pandas (naive values are UTC) and converted to milliseconds.
+
+Any other option raises `TypeError`.
 
 **Dependency:** `ccxt>=4.0`
 
@@ -115,8 +118,8 @@ FRED series return a DataFrame with a single `close` column containing the serie
 
 **Parameters:**
 - `api_key` (str): Your FRED API key. Falls back to the `FRED_API_KEY` environment variable.
-- `start` (str): Start date.
-- `end` (str): End date.
+- `start` (str): Start date, sent to FRED as `observation_start`.
+- `end` (str): End date, sent to FRED as `observation_end`.
 
 **Dependency:** `fredapi>=0.5`
 
@@ -139,6 +142,8 @@ df = fetch("data/prices.csv", source="local", date_column="trade_date")
 
 The loader expects columns that map to `open`, `high`, `low`, `close`, `volume` (case-insensitive). The first column or index is used as the date index unless `date_column` is specified.
 
+**Options:** `date_column`, `start` and `end` (inclusive dates), and `period` (such as `"5y"`, the last five years of the file). Any other option raises `TypeError` and lists the accepted ones. Integer epoch dates have their unit read from their size: seconds below 1e11, milliseconds below 1e14, microseconds below 1e17, otherwise nanoseconds.
+
 **Supported formats:** `.csv`, `.parquet`, `.pq`
 
 ## Multi-Source Fetching
@@ -160,8 +165,8 @@ When you omit `source=`, QuantLite guesses based on the symbol:
 
 | Pattern | Inferred Source |
 |---------|----------------|
+| Ends with `.csv`, `.parquet`, `.pq` (any case), or is an existing file | `local` |
 | Contains `/` (not a file path) | `ccxt` |
-| Ends with `.csv`, `.parquet`, `.pq` | `local` |
 | Everything else | `yahoo` |
 
 ## Caching
@@ -170,7 +175,9 @@ By default, fetched data is cached to `~/.quantlite/cache/` to avoid redundant A
 
 - **Daily data:** 24-hour TTL
 - **Intraday data:** 1-hour TTL
-- **Cache key:** SHA-256 hash of (source, symbol, parameters)
+- **Cache key:** SHA-256 hash of (source, symbol, parameters). Dates and timestamps passed as `start=` or `end=` are written as ISO strings.
+- **A hit equals the original fetch:** same index type, time zone and values, same columns and dtypes, and `attrs["metadata"]`. Without a parquet engine the cache is a CSV whose first line, `#quantlite-cache {json}`, records the index zone, the dtypes and the metadata.
+- **Local files are never cached.** They are read from disk on every call.
 
 ### Controlling the Cache
 
@@ -230,7 +237,7 @@ df = fetch("MY_TICKER", source="my_api")
 from quantlite.data import list_sources
 
 print(list_sources())
-# ['ccxt', 'fred', 'local', 'my_api', 'yahoo']
+# ['ccxt', 'datasets', 'fred', 'local', 'my_api', 'yahoo']
 ```
 
 ## Error Handling

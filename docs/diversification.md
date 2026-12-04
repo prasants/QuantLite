@@ -28,7 +28,9 @@ effective_number_of_bets(
 ) -> float
 ```
 
-Compute the eigenvalue-based Effective Number of Bets (ENB). This uses the Shannon entropy of PCA-explained variance to estimate how many truly independent risk factors drive the portfolio. A portfolio of 10 assets might have only 3 effective bets if they are correlated.
+Compute the Effective Number of Bets (ENB) of a portfolio, after Meucci (2009), "Managing Diversification". With the covariance written as `E Lambda E'`, the exposures to the principal portfolios are `E'w`, and each carries the share of portfolio variance `p_i = (E'w)_i^2 lambda_i / (w' Sigma w)`. ENB is `exp(-sum p_i ln p_i)`. It depends on the weights as well as the covariance: identity covariance with equal weights on `n` assets gives `n`, a single asset gives 1, and covariance `diag(0.04, 0.01)` with weights `(0.9, 0.1)` gives 1.0211. A portfolio of 10 assets might have only 3 effective bets if they are correlated.
+
+*Changed in 1.13.* The weights used to be ignored, so the function returned the same number for every portfolio on a given covariance matrix (1.65 for the `diag(0.04, 0.01)` example). Weights and covariance of different sizes now raise `ValueError`.
 
 **Parameters:**
 
@@ -73,7 +75,7 @@ entropy_diversification(
 ) -> float
 ```
 
-Compute the Shannon entropy of the weight distribution, normalised to [0, 1]. This measures weight concentration independent of return dynamics. Uniform weights yield maximum diversification (1.0); a single concentrated position yields minimum (0.0).
+Compute the Shannon entropy of the weight distribution, normalised to [0, 1] by the log of the number of positions held (the non-zero weights), not of all assets in the vector. This measures weight concentration independent of return dynamics. Uniform weights across the held positions yield maximum diversification (1.0); a single concentrated position yields minimum (0.0). Weights of `[0.5, 0.5, 0, 0]` give 1.0, the same as `[0.5, 0.5]`.
 
 **Parameters:**
 
@@ -116,20 +118,24 @@ tail_diversification(
 
 Compare diversification in normal times versus the tail. This is the critical test: diversification that disappears during crises is an illusion. The tail concentration ratio reveals how much diversification you lose when markets crash.
 
+Normal diversification is the diversification ratio of Choueifaty and Coignard (2008), `sum(w_i sigma_i) / sigma_p`, the same number as `diversification_ratio`. Tail diversification is the same ratio for expected shortfall, `sum(w_i CVaR_i) / CVaR_p`, with each CVaR taken on that series' own worst `alpha` fraction: the standalone tail risks over the portfolio's tail risk. Both are 1.0 for identical assets and above 1 when diversification reduces risk.
+
+*Changed in 1.13.* `normal_diversification` used to be `sqrt(sum(w_i^2 var_i)) / sigma_p`, which gave 0.707 for two identical assets at 50/50 where 1.0 is right, and the tail figure was measured inside a sample chosen on the portfolio's own loss. Both keys now follow the definitions above.
+
 **Parameters:**
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `returns_df` | DataFrame | Asset returns, one column per asset |
 | `weights` | array-like | Portfolio weights |
-| `alpha` | float | Tail percentile (default 0.05) |
+| `alpha` | float | Tail fraction (default 0.05): the worst `ceil(alpha * n)` observations of each series |
 
 **Returns:** Dictionary with:
 
 | Key | Description |
 |-----|-------------|
-| `normal_diversification` | Diversification ratio in normal times |
-| `tail_diversification` | Diversification ratio in the worst alpha-percentile |
+| `normal_diversification` | Diversification ratio `sum(w_i sigma_i) / sigma_p` on the full sample |
+| `tail_diversification` | `sum(w_i CVaR_i) / CVaR_p`, each CVaR on that series' own worst alpha fraction |
 | `tail_concentration_ratio` | Ratio of tail to normal diversification |
 
 **Interpretation:**
@@ -168,7 +174,7 @@ marginal_tail_risk_contribution(
 ) -> dict
 ```
 
-Decompose portfolio CVaR into per-asset contributions. This answers: "When the portfolio is in its tail, which assets are responsible for the losses?"
+Decompose the portfolio's mean tail return into per-asset contributions. Each value is the asset's weight times its mean return over the portfolio's worst `alpha` fraction of periods, so the values are component contributions that add up to the portfolio's mean tail return; they are not marginal contributions per unit of weight. This answers: "When the portfolio is in its tail, which assets are responsible for the losses?"
 
 **Parameters:**
 
@@ -178,7 +184,7 @@ Decompose portfolio CVaR into per-asset contributions. This answers: "When the p
 | `weights` | array-like | Portfolio weights |
 | `alpha` | float | Tail percentile (default 0.05) |
 
-**Returns:** Dictionary mapping asset names to their marginal CVaR contribution.
+**Returns:** Dictionary mapping asset names to their component contribution to the portfolio's mean tail return.
 
 **Interpretation:**
 

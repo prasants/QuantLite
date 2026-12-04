@@ -82,13 +82,16 @@ def levy_stable_process(
     """Generate returns from a Levy alpha-stable distribution.
 
     Stable distributions generalise the Gaussian and allow for
-    infinite variance (when ``alpha < 2``) and skewness.
+    infinite variance (when ``alpha < 2``) and skewness. The draws use
+    scipy's default parameterisation, Nolan's S1.
 
     Args:
         alpha: Stability parameter (0 < alpha <= 2). Lower = fatter tails.
         beta: Skewness parameter (-1 <= beta <= 1).
-        mu: Location parameter.
-        sigma: Scale parameter.
+        mu: Location parameter (S1 location; the mean when ``alpha > 1``).
+        sigma: Stable scale parameter. It is not the standard deviation,
+            which is infinite for ``alpha < 2``; for ``alpha = 2`` the
+            standard deviation is ``sigma * sqrt(2)``.
         n_steps: Number of return observations.
         rng_seed: Seed for reproducibility.
 
@@ -106,7 +109,7 @@ def levy_stable_process(
     from scipy.stats import levy_stable
 
     rng = np.random.default_rng(rng_seed)
-    # scipy levy_stable uses Zolotarev's (M) parameterisation
+    # scipy's levy_stable defaults to Nolan's S1 parameterisation (not the S0 or M forms)
     samples = levy_stable.rvs(
         alpha, beta, loc=mu, scale=sigma, size=n_steps, random_state=rng
     )
@@ -140,11 +143,21 @@ def regime_switching_gbm(
         regimes array of length ``n_steps``).
 
     Raises:
-        ValueError: On dimension mismatches.
+        ValueError: On dimension mismatches, on a transition matrix with a
+            negative entry, or on one whose rows do not each sum to one.
     """
     n_regimes = len(params_by_regime)
+    transition_matrix = np.asarray(transition_matrix, dtype=float)
     if transition_matrix.shape != (n_regimes, n_regimes):
         raise ValueError("transition_matrix shape must match number of regimes")
+    if np.any(transition_matrix < 0):
+        raise ValueError("transition_matrix must not contain negative probabilities")
+    row_sums = transition_matrix.sum(axis=1)
+    if not np.allclose(row_sums, 1.0, rtol=0.0, atol=1e-8):
+        raise ValueError(
+            f"Each row of transition_matrix must sum to 1; the row sums are "
+            f"{np.round(row_sums, 6).tolist()}. Normalise each row."
+        )
 
     rng = np.random.default_rng(rng_seed)
 
@@ -185,6 +198,8 @@ def kou_double_exponential_jump(
     dt: float = 1 / 252,
     n_steps: int = 252,
     rng_seed: int | None = None,
+    *,
+    compensated: bool = False,
 ) -> np.ndarray:
     """Simulate Kou's double-exponential jump-diffusion model.
 
@@ -194,32 +209,57 @@ def kou_double_exponential_jump(
 
     Args:
         S0: Initial price.
-        mu: Annualised drift.
+        mu: Annualised drift. With ``compensated=False`` it is the drift
+            of the continuous part only, and the expected price grows at
+            ``mu + lam * kappa``. With ``compensated=True`` it is the
+            expected growth of the price, ``E[S_T] = S0 * exp(mu * T)``.
         sigma: Annualised diffusion volatility.
         lam: Jump intensity (expected jumps per year).
-        p: Probability of an upward jump.
+        p: Probability of an upward jump (0 to 1).
         eta1: Rate parameter for upward jumps (mean = 1/eta1).
             Must be > 1 for finite expectation of exp(J).
-        eta2: Rate parameter for downward jumps (mean = 1/eta2).
+        eta2: Rate parameter for downward jumps (mean = 1/eta2). Must
+            be > 0.
         dt: Time increment in years.
         n_steps: Number of time steps.
         rng_seed: Seed for reproducibility.
+        compensated: If ``True``, subtract ``lam * kappa`` from the drift,
+            where ``kappa = E[exp(J)] - 1 = p * eta1 / (eta1 - 1) +
+            (1 - p) * eta2 / (eta2 + 1) - 1``, so that ``mu`` is the
+            expected growth rate of the price (Kou, 2002). If ``False``
+            (the default) the paths are the same as in earlier versions.
 
     Returns:
         Price path of length ``n_steps + 1``.
 
     Raises:
-        ValueError: If ``eta1 <= 1`` (required for finite moments).
+        ValueError: If ``eta1 <= 1`` (required for finite moments), if
+            ``eta2 <= 0``, or if ``p`` is outside [0, 1].
+
+    Notes:
+        Before QuantLite 1.13 there was no compensator, so ``mu`` was not
+        the expected growth of the price. With ``p=0.4``, ``eta1=10``,
+        ``eta2=5`` and ``lam=3``, ``kappa`` is -0.056 and the expected price
+        grew about 16.7 points a year more slowly than ``mu`` suggested.
+        The default ``compensated=False`` keeps those paths unchanged.
     """
     if eta1 <= 1:
         raise ValueError("eta1 must be > 1 for finite E[exp(J)]")
+    if eta2 <= 0:
+        raise ValueError("eta2 must be > 0")
+    if not (0.0 <= p <= 1.0):
+        raise ValueError("p must lie in [0, 1]")
 
     rng = np.random.default_rng(rng_seed)
 
     dW = rng.normal(0, np.sqrt(dt), size=n_steps)
     N_jumps = rng.poisson(lam * dt, size=n_steps)
 
-    log_increments = (mu - 0.5 * sigma**2) * dt + sigma * dW
+    drift = mu - 0.5 * sigma**2
+    if compensated:
+        kappa = p * eta1 / (eta1 - 1) + (1 - p) * eta2 / (eta2 + 1) - 1
+        drift -= lam * kappa
+    log_increments = drift * dt + sigma * dW
 
     for t in range(n_steps):
         if N_jumps[t] > 0:

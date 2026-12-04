@@ -152,7 +152,8 @@ def tvl_tracker(protocol_tvls):
     # Check for rapid TVL declines
     for name, trend in trends.items():
         if trend["total_change_pct"] < -30:
-            risk_flags.append(f"{name}: TVL declined {trend['total_change_pct']:.0f}% (potential bank run)")
+            fall = abs(trend["total_change_pct"])
+            risk_flags.append(f"{name}: TVL declined {fall:.0f}% (potential bank run)")
         if trend["volatility"] > 20:
             risk_flags.append(f"{name}: high TVL volatility ({trend['volatility']:.1f}%)")
 
@@ -202,8 +203,19 @@ def defi_dependency_graph(protocols):
         - reverse_adjacency: dict mapping each protocol to its dependants
         - root_protocols: protocols with no dependencies (foundations)
         - leaf_protocols: protocols nothing depends on
-        - critical_protocols: protocols with most dependants (systemic risk)
-        - risk_layers: protocols grouped by dependency depth
+        - critical_protocols: protocols ranked by number of direct dependants
+          (systemic risk)
+        - risk_layers: protocols grouped by dependency depth; every protocol
+          is placed, and members of a cycle share one layer, one above the
+          deepest of their dependencies outside the cycle
+        - cycles: list of dependency cycles, each a sorted list of names
+          (empty if none)
+
+    Notes
+    -----
+    Before QuantLite 1.13 protocols on a dependency cycle (for example A
+    depends on B and B on A) were missing from ``risk_layers``. They are now
+    placed in a layer and listed in ``cycles``.
     """
     nodes = []
     edges = []
@@ -237,7 +249,7 @@ def defi_dependency_graph(protocols):
     root_protocols = [n for n in nodes if len(adjacency[n]) == 0]
     leaf_protocols = [n for n in nodes if len(reverse_adj[n]) == 0]
 
-    # Critical protocols: sorted by number of (transitive) dependants
+    # Critical protocols: ranked by number of direct dependants
     dependant_counts = {n: len(reverse_adj[n]) for n in nodes}
     critical = sorted(
         [n for n in nodes if dependant_counts[n] > 0],
@@ -245,36 +257,38 @@ def defi_dependency_graph(protocols):
         reverse=True,
     )
 
-    # Risk layers (BFS from roots)
+    # Risk layers. Protocols on a dependency cycle form one strongly connected
+    # component; they share a layer, one above the deepest dependency that
+    # lies outside the component (layer 0 if there is none).
+    components = _strongly_connected_components(nodes, adjacency)
+    comp_of: dict[str, int] = {}
+    for idx, members in enumerate(components):
+        for member in members:
+            comp_of[member] = idx
+
+    cycles = sorted(
+        sorted(members)
+        for members in components
+        if len(members) > 1 or members[0] in adjacency[members[0]]
+    )
+
+    comp_layer: dict[int, int] = {}
+
+    def _layer(idx: int) -> int:
+        if idx in comp_layer:
+            return comp_layer[idx]
+        outside = [
+            comp_of[d]
+            for m in components[idx]
+            for d in adjacency[m]
+            if comp_of[d] != idx
+        ]
+        comp_layer[idx] = max((_layer(o) for o in outside), default=-1) + 1
+        return comp_layer[idx]
+
     layers: dict[int, list[str]] = {}
-    depth: dict[str, int] = {}
-    for root in root_protocols:
-        depth[root] = 0
-
-    # Simple iterative depth assignment
-    changed = True
-    max_iter = len(nodes) + 1
-    iteration = 0
-    while changed and iteration < max_iter:
-        changed = False
-        iteration += 1
-        for name in nodes:
-            deps = adjacency[name]
-            if not deps:
-                if name not in depth:
-                    depth[name] = 0
-                    changed = True
-            else:
-                dep_depths = [depth[d] for d in deps if d in depth]
-                if dep_depths:
-                    new_depth = max(dep_depths) + 1
-                    if name not in depth or depth[name] != new_depth:
-                        depth[name] = new_depth
-                        changed = True
-
-    for name, d in depth.items():
-        layers.setdefault(d, [])
-        layers[d].append(name)
+    for name in nodes:
+        layers.setdefault(_layer(comp_of[name]), []).append(name)
 
     return {
         "nodes": nodes,
@@ -285,7 +299,46 @@ def defi_dependency_graph(protocols):
         "leaf_protocols": leaf_protocols,
         "critical_protocols": critical,
         "risk_layers": {int(k): v for k, v in sorted(layers.items())},
+        "cycles": cycles,
     }
+
+
+def _strongly_connected_components(
+    nodes: list[str], adjacency: dict[str, list[str]]
+) -> list[list[str]]:
+    """Return the strongly connected components of a directed graph (Tarjan)."""
+    index_of: dict[str, int] = {}
+    low: dict[str, int] = {}
+    on_stack: set[str] = set()
+    stack: list[str] = []
+    components: list[list[str]] = []
+    counter = [0]
+
+    def visit(v: str) -> None:
+        index_of[v] = low[v] = counter[0]
+        counter[0] += 1
+        stack.append(v)
+        on_stack.add(v)
+        for w in adjacency[v]:
+            if w not in index_of:
+                visit(w)
+                low[v] = min(low[v], low[w])
+            elif w in on_stack:
+                low[v] = min(low[v], index_of[w])
+        if low[v] == index_of[v]:
+            members: list[str] = []
+            while True:
+                w = stack.pop()
+                on_stack.discard(w)
+                members.append(w)
+                if w == v:
+                    break
+            components.append(members)
+
+    for n in nodes:
+        if n not in index_of:
+            visit(n)
+    return components
 
 
 def smart_contract_risk_score(age_days, audited, tvl, tvl_stability=0.9):

@@ -86,19 +86,27 @@ def fit_gev(
         block_maxima: Series of block maximum values.
 
     Returns:
-        A ``GEVFit`` dataclass.
+        A ``GEVFit`` dataclass. ``shape`` is xi in the convention of Coles
+        (2001): xi > 0 is a heavy (Frechet) tail, xi = 0 Gumbel and xi < 0 a
+        bounded (Weibull) tail. It is the negative of scipy's ``genextreme``
+        shape ``c``.
 
     Raises:
         ValueError: If fewer than 5 block maxima are provided.
+
+    Notes:
+        Before QuantLite 1.13 ``shape`` held scipy's ``c``, which equals
+        ``-xi``, so heavy-tailed maxima with xi = +0.3 reported -0.3. The
+        sign is now flipped to xi.
     """
     arr = _to_array(block_maxima)
     if len(arr) < 5:
         raise ValueError("Need at least 5 block maxima for GEV fitting")
 
-    shape, loc, scale = stats.genextreme.fit(arr)
+    c, loc, scale = stats.genextreme.fit(arr)
 
     return GEVFit(
-        shape=float(shape),
+        shape=float(-c),
         loc=float(loc),
         scale=float(scale),
     )
@@ -163,10 +171,15 @@ def peaks_over_threshold(
     Args:
         returns: Simple periodic returns.
         threshold: Loss threshold (applied to ``-returns``). If ``None``,
-            uses the 90th percentile of losses.
+            uses the 90th percentile of losses. ``fit_gpd`` on its own
+            defaults to the 95th percentile.
 
     Returns:
-        Tuple of (exceedance values, GPDFit).
+        Tuple of (exceedance values, GPDFit). The first element holds the
+        raw losses that lie above the threshold, not the excesses; the GPD
+        in the second element is fitted to the excesses, that is the loss
+        minus the threshold. Subtract ``gpd_fit.threshold`` from the first
+        element to get the values that were fitted.
     """
     arr = _to_array(returns)
     losses = -arr
@@ -200,6 +213,19 @@ def return_level(
 
     Returns:
         Estimated loss at the given return level.
+
+    Raises:
+        ValueError: If the return period is too short for the threshold,
+            that is ``return_period * n_exceedances / n_obs < 1``. The loss
+            then lies inside the body of the distribution, below the
+            threshold, where the GPD does not apply.
+
+    Notes:
+        Before QuantLite 1.13 a return period that was too short returned
+        a level below the threshold without warning. With 25 exceedances in
+        500 observations (threshold at the 95th percentile) a return period
+        of 10 gave a level below the threshold; the shortest supported
+        period is 20.
     """
     if n_obs is None:
         n_obs = gpd_fit.n_total
@@ -210,6 +236,13 @@ def return_level(
     u = gpd_fit.threshold
 
     m = return_period
+    if m * zeta < 1.0 - 1e-12:
+        raise ValueError(
+            f"return_period={return_period:g} lies inside the body of the distribution: "
+            f"the threshold is exceeded once every {1.0 / zeta:.4g} observations, so the "
+            f"GPD supports return periods of {1.0 / zeta:.4g} or more. Use a longer "
+            "return period, or refit with a lower threshold."
+        )
     if abs(xi) < 1e-10:
         # Exponential tail (xi ~ 0)
         level = u + sigma * np.log(m * zeta)
@@ -232,7 +265,12 @@ def tail_risk_summary(
             recommended).
 
     Returns:
-        A ``TailRiskSummary`` dataclass.
+        A ``TailRiskSummary`` dataclass. Signs: ``var_95``, ``var_99``,
+        ``cvar_95`` and ``cvar_99`` are returns, so they are negative for a
+        loss. ``return_level_100`` is a loss magnitude, positive for a loss,
+        and so is the GPD threshold in ``gpd_fit``. ``gpd_fit.shape`` is xi
+        (positive for a heavy tail), ``hill_estimate.tail_index`` is
+        positive, and ``excess_kurtosis`` is zero for a normal sample.
     """
     arr = _to_array(returns)
 

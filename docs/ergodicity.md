@@ -84,7 +84,7 @@ print(f"Ergodicity gap: {gap:.4f}")
 
 Compute the optimal Kelly fraction for geometric growth. The Kelly criterion maximises the expected logarithmic growth rate, finding the leverage level where time-average growth peaks.
 
-Uses a numerical grid search over [-0.5, 3.0] for robustness with empirical return distributions.
+The search covers every leverage at which wealth stays positive in every period of the sample, and log growth is concave there, so the maximum is unique. Before 1.13 the search stopped at 3.0 and returned that edge as the answer: a low-volatility asset whose growth-optimal leverage is 19 reported 3. `portfolio.kelly_criterion(returns)` returns the same number.
 
 ```python
 from quantlite.ergodicity import kelly_fraction

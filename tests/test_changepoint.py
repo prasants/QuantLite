@@ -30,7 +30,9 @@ class TestCUSUM:
         for cp in cps:
             assert isinstance(cp, ChangePoint)
             assert 0 <= cp.confidence <= 1
-            assert cp.direction in {"increase_mean", "decrease_mean"}
+            assert cp.direction in {
+                "increase_mean", "decrease_mean", "increase_variance", "decrease_variance",
+            }
 
 
 class TestBayesian:

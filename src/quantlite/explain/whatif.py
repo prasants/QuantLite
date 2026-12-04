@@ -149,9 +149,15 @@ def stress_correlations(
 ) -> WhatIfResult:
     """What-if: stress the correlation matrix toward crisis levels.
 
-    Increases off-diagonal correlations by the stress factor (capped at
-    the valid correlation range). Generates synthetic stressed returns
-    using the stressed covariance matrix.
+    Multiplies the off-diagonal correlations by the stress factor, capped
+    at the valid correlation range (the stressed matrix is moved to the
+    nearest positive semi-definite matrix if needed). The scenario is the
+    actual return history transformed to have the stressed covariance: the
+    mean is removed, the returns are whitened with the Cholesky factor of
+    the sample covariance, recoloured with the Cholesky factor of the
+    stressed covariance (sample volatilities, stressed correlations) and
+    the mean is added back. With ``stress_factor=1.0`` the scenario equals
+    the base returns.
 
     Args:
         returns_df: DataFrame of asset returns.
@@ -161,42 +167,66 @@ def stress_correlations(
 
     Returns:
         ``WhatIfResult`` comparing normal vs stressed correlations.
+
+    Raises:
+        ValueError: If the sample covariance is not positive definite, for
+            example when two assets are perfectly correlated.
+
+    Notes:
+        The rule multiplies, so a positive correlation moves towards +1
+        and a negative correlation moves further negative: -0.5 becomes
+        -0.99 at a factor of 2. A hedged pair therefore looks safer under
+        this stress. Use a factor below 1 or supply your own stressed
+        covariance if that is not the scenario you want.
+
+        Before QuantLite 1.13 the scenario was a fresh Gaussian draw, so
+        even at ``stress_factor=1.0`` the stressed annual return differed
+        from the base (-13.4% against -9.8% on one example).
     """
+    from scipy.linalg import solve_triangular
+
     base = _compute_metrics(returns_df, weights, "Base Case", freq)
 
-    # Compute stressed correlation matrix
-    corr = returns_df.corr().values
+    values = returns_df.to_numpy(dtype=float)
+    means = values.mean(axis=0)
+    cov = np.cov(values, rowvar=False, ddof=1)
+    cov = np.atleast_2d(cov)
+    stds = np.sqrt(np.diag(cov))
+    corr = cov / np.outer(stds, stds)
     n = corr.shape[0]
+    if np.linalg.eigvalsh(corr).min() < 1e-10:
+        raise ValueError(
+            "stress_correlations needs a positive definite sample covariance: two assets "
+            "may be perfectly correlated or constant. Remove the duplicate asset."
+        )
+
+    off_diag = ~np.eye(n, dtype=bool)
+    limit = max(0.99, float(np.max(np.abs(corr[off_diag])))) if n > 1 else 0.99
     stressed_corr = corr.copy()
-    for i in range(n):
-        for j in range(n):
-            if i != j:
-                stressed_corr[i, j] = np.clip(corr[i, j] * stress_factor, -0.99, 0.99)
+    stressed_corr[off_diag] = np.clip(corr[off_diag] * stress_factor, -limit, limit)
 
-    # Ensure positive semi-definite
+    # Nearest positive semi-definite matrix, only when needed.
     eigvals, eigvecs = np.linalg.eigh(stressed_corr)
-    eigvals = np.maximum(eigvals, 1e-8)
-    stressed_corr = eigvecs @ np.diag(eigvals) @ eigvecs.T
-    # Renormalise to correlation matrix
-    d = np.sqrt(np.diag(stressed_corr))
-    stressed_corr = stressed_corr / np.outer(d, d)
-    np.fill_diagonal(stressed_corr, 1.0)
+    if eigvals.min() < 1e-10:
+        eigvals = np.maximum(eigvals, 1e-8)
+        stressed_corr = eigvecs @ np.diag(eigvals) @ eigvecs.T
+        d = np.sqrt(np.diag(stressed_corr))
+        stressed_corr = stressed_corr / np.outer(d, d)
+        np.fill_diagonal(stressed_corr, 1.0)
 
-    # Generate stressed returns using Cholesky
-    stds = returns_df.std().to_numpy(dtype=float)
     stressed_cov = np.outer(stds, stds) * stressed_corr
     try:
-        L = np.linalg.cholesky(stressed_cov)
-    except np.linalg.LinAlgError:
-        eigvals2, eigvecs2 = np.linalg.eigh(stressed_cov)
-        eigvals2 = np.maximum(eigvals2, 1e-10)
-        stressed_cov = eigvecs2 @ np.diag(eigvals2) @ eigvecs2.T
-        L = np.linalg.cholesky(stressed_cov)
+        l_base = np.linalg.cholesky(cov)
+        l_stress = np.linalg.cholesky(stressed_cov)
+    except np.linalg.LinAlgError as exc:
+        raise ValueError(
+            "stress_correlations needs a positive definite sample covariance: two assets "
+            "may be perfectly correlated or constant. Remove the duplicate asset."
+        ) from exc
 
-    rng = np.random.RandomState(42)
-    z = rng.randn(len(returns_df), n)
-    means = returns_df.mean().to_numpy(dtype=float)
-    stressed_returns = z @ L.T + means
+    centred = values - means
+    whitened = solve_triangular(l_base, centred.T, lower=True).T
+    stressed_returns = whitened @ l_stress.T + means
 
     stressed_df = pd.DataFrame(
         stressed_returns, columns=returns_df.columns, index=returns_df.index
@@ -214,7 +244,9 @@ def cap_weights(
 ) -> WhatIfResult:
     """What-if: cap any single position at a maximum weight.
 
-    Excess weight is redistributed proportionally to uncapped assets.
+    Excess weight is redistributed pro rata among the assets still below
+    the cap, and the step repeats until no asset exceeds the cap, so the
+    total weight is unchanged.
 
     Args:
         returns_df: DataFrame of asset returns.
@@ -224,29 +256,40 @@ def cap_weights(
 
     Returns:
         ``WhatIfResult`` comparing unconstrained vs capped portfolios.
+
+    Raises:
+        ValueError: If ``max_weight`` times the number of assets is below
+            the total weight, so no allocation can respect the cap.
+
+    Notes:
+        Before QuantLite 1.13 a second pass of the redistribution lost
+        weight: ``{A: 0.6, B: 0.3, C: 0.1}`` capped at 0.4 summed to
+        0.9636 instead of 1. An infeasible cap (0.25 on three assets) was
+        accepted and returned weights summing to 0.75.
     """
+    total = float(sum(weights.values()))
+    if max_weight * len(weights) < total - 1e-12:
+        raise ValueError(
+            f"max_weight={max_weight} is infeasible: {len(weights)} assets can hold at most "
+            f"{max_weight * len(weights):.4f} in total but the weights sum to {total:.4f}. "
+            f"Raise max_weight to at least {total / len(weights):.4f}."
+        )
+
     base = _compute_metrics(returns_df, weights, "Unconstrained", freq)
 
-    # Cap and redistribute
-    capped = dict(weights)
-    for _ in range(20):  # Iterate to convergence
-        excess = 0.0
-        uncapped_total = 0.0
-        for k, v in capped.items():
-            if v > max_weight:
-                excess += v - max_weight
-                capped[k] = max_weight
-            else:
-                uncapped_total += v
-
-        if excess < 1e-8:
+    capped = {k: float(v) for k, v in weights.items()}
+    for _ in range(len(capped) + 1):
+        over = [k for k, v in capped.items() if v > max_weight + 1e-15]
+        if not over:
             break
-
-        # Redistribute excess
-        if uncapped_total > 0:
-            for k in capped:
-                if capped[k] < max_weight:
-                    capped[k] += excess * (capped[k] / uncapped_total)
+        excess = sum(capped[k] - max_weight for k in over)
+        for k in over:
+            capped[k] = max_weight
+        room = [k for k, v in capped.items() if v < max_weight - 1e-15]
+        room_total = sum(capped[k] for k in room)
+        for k in room:
+            share = capped[k] / room_total if room_total > 0 else 1.0 / len(room)
+            capped[k] += excess * share
 
     scenario = _compute_metrics(returns_df, capped, f"Capped at {max_weight:.0%}", freq)
     return _build_result(base, [scenario])
@@ -268,6 +311,17 @@ def compare_scenarios(
 
     Returns:
         ``WhatIfResult`` with all scenarios compared.
+
+    Notes:
+        Neither the base weights nor the scenario weights are rescaled:
+        weights that sum to less than one leave the remainder in cash, and
+        weights above one are leverage. A scenario identical to the base
+        therefore reports identical numbers.
+
+        Before QuantLite 1.13 scenario weights were rescaled to sum to one
+        and the base weights were not: base weights of 0.3 each on three
+        assets (sum 0.9) passed as a scenario reported an annual return of
+        -8.9% against -8.0% for the base.
     """
     base = _compute_metrics(returns_df, base_weights, "Base Case", freq)
     scenario_list = []
@@ -277,9 +331,6 @@ def compare_scenarios(
         if available:
             sub_df = returns_df[available]
             sub_w = {k: v for k, v in w.items() if k in available}
-            total = sum(sub_w.values())
-            if total > 0:
-                sub_w = {k: v / total for k, v in sub_w.items()}
             scenario_list.append(_compute_metrics(sub_df, sub_w, name, freq))
         else:
             scenario_list.append(_compute_metrics(returns_df, w, name, freq))

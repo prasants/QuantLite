@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ..metrics import sharpe_ratio as _sharpe_ratio
 from .risk import regime_risk_summary
 
 __all__ = [
@@ -35,6 +36,8 @@ def regime_tearsheet(
     regimes: np.ndarray | pd.Series | list[Any],
     benchmark: np.ndarray | pd.Series | None = None,
     initial_capital: float = 10000.0,
+    *,
+    freq: int = 252,
 ) -> dict[str, Any]:
     """Full tearsheet broken down by regime.
 
@@ -46,6 +49,8 @@ def regime_tearsheet(
         regimes: Regime labels, same length as *returns*.
         benchmark: Optional benchmark returns for comparison.
         initial_capital: Starting value for the equity curve.
+        freq: Periods per year, used for every annualised figure (252 for
+            daily data, 12 for monthly).
 
     Returns:
         Dictionary containing:
@@ -56,7 +61,13 @@ def regime_tearsheet(
         - ``"time_in_regime"``: dict of regime to fraction of time.
         - ``"overall_metrics"``: dict of aggregate performance metrics.
         - ``"benchmark_metrics"``: benchmark stats if provided.
+
+    Raises:
+        ValueError: If returns and regimes differ in length, or ``freq`` is
+            below 1.
     """
+    if freq < 1:
+        raise ValueError(f"freq must be a positive number of periods per year, got {freq}.")
     arr = np.asarray(returns, dtype=float)
     reg = np.asarray(regimes)
     if len(arr) != len(reg):
@@ -73,7 +84,7 @@ def regime_tearsheet(
     dd_series = pd.Series(drawdowns, index=idx)
 
     # Regime metrics
-    regime_metrics = regime_risk_summary(arr, reg)
+    regime_metrics = regime_risk_summary(arr, reg, freq=freq)
 
     # Time in each regime
     unique, counts = np.unique(reg, return_counts=True)
@@ -82,9 +93,9 @@ def regime_tearsheet(
 
     # Overall metrics
     total_return = float(equity[-1] / initial_capital - 1.0) if len(equity) > 0 else 0.0
-    ann_return = float((1.0 + total_return) ** (252.0 / max(len(arr), 1)) - 1.0)
-    ann_vol = float(np.std(arr, ddof=1) * np.sqrt(252)) if len(arr) > 1 else 0.0
-    sharpe = ann_return / ann_vol if ann_vol > 0 else 0.0
+    ann_return = float((1.0 + total_return) ** (freq / max(len(arr), 1)) - 1.0)
+    ann_vol = float(np.std(arr, ddof=1) * np.sqrt(freq)) if len(arr) > 1 else 0.0
+    sharpe = _sharpe_ratio(arr, freq=freq) if ann_vol > 0 else 0.0
     max_dd = _max_drawdown(equity, initial_capital) if len(equity) > 0 else 0.0
 
     overall = {
@@ -112,13 +123,13 @@ def regime_tearsheet(
             float(bench_equity[-1] / initial_capital - 1.0)
             if len(bench_equity) > 0 else 0.0
         )
-        bench_ann = float((1.0 + bench_total) ** (252.0 / max(len(bench_arr), 1)) - 1.0)
-        bench_vol = float(np.std(bench_arr, ddof=1) * np.sqrt(252)) if len(bench_arr) > 1 else 0.0
+        bench_ann = float((1.0 + bench_total) ** (freq / max(len(bench_arr), 1)) - 1.0)
+        bench_vol = float(np.std(bench_arr, ddof=1) * np.sqrt(freq)) if len(bench_arr) > 1 else 0.0
         result["benchmark_metrics"] = {
             "total_return": bench_total,
             "annualised_return": bench_ann,
             "annualised_volatility": bench_vol,
-            "sharpe_ratio": bench_ann / bench_vol if bench_vol > 0 else 0.0,
+            "sharpe_ratio": _sharpe_ratio(bench_arr, freq=freq) if bench_vol > 0 else 0.0,
             "max_drawdown": _max_drawdown(bench_equity, initial_capital) if len(bench_equity) > 0 else 0.0,
         }
 
@@ -133,6 +144,13 @@ def regime_performance_attribution(
 
     For each regime, computes the cumulative return contributed,
     the fraction of total return, and the average per-period return.
+
+    ``"cumulative_return"`` is the sum of the period returns in the regime,
+    not their compounded product. The contributions of all regimes add up
+    to the sum of all period returns, which is not the compounded total
+    return of the whole series (returns of 10%, 10%, 5%, -2%, 7% and 3%
+    sum to 33% and compound to 37.2%). ``"contribution_pct"`` is each
+    regime's share of that sum.
 
     Args:
         returns: Simple periodic returns.
@@ -191,7 +209,16 @@ def regime_comparison_table(
     separator = "|--------|-------|----------|------------|-------------|----------|----------|"
     rows = [header, separator]
 
-    for regime, metrics in sorted(summary.items()):
+    def _order(item: tuple[str, dict[str, float]]) -> tuple[int, float, str]:
+        label = item[0]
+        if label == "overall":
+            return (2, 0.0, label)
+        try:
+            return (0, float(label), label)
+        except ValueError:
+            return (1, 0.0, label)
+
+    for regime, metrics in sorted(summary.items(), key=_order):
         row = "| {} | {:,.0f} | {:.2%} | {:.4f} | {:.4f} | {:.2f} | {:.2f} |".format(
             regime,
             metrics["count"],

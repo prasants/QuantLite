@@ -42,6 +42,8 @@ mu, cov = black_litterman_posterior(
 
 **Returns:** Tuple of `(posterior_returns, posterior_cov)`.
 
+A view or confidence on an asset that is not a column of `returns_df` raises `KeyError`, and a view without a confidence (or a confidence without a view) raises `ValueError`. Both used to pass without a message.
+
 ---
 
 ### `regime_conditional_bl(returns_df, regime_labels, market_caps, base_views, base_confidences, ...)`

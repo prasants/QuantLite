@@ -22,6 +22,7 @@ Example::
 from __future__ import annotations
 
 import logging
+import math
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -115,10 +116,21 @@ class AlertManager:
 
     Args:
         max_history: Maximum number of alerts to keep in the
-            history log. Defaults to 1000.
+            history log. Defaults to 1000. Zero keeps no history.
+
+    Raises:
+        ValueError: If ``max_history`` is negative.
     """
 
+    _RULE_CONDITIONS = ("regime_change",)
+
     def __init__(self, max_history: int = 1000) -> None:
+        if max_history < 0:
+            raise ValueError(
+                f"max_history must be zero or more, got {max_history}. "
+                "Use 0 to keep no history."
+            )
+        self._name_counter = 0
         self._rules: dict[str, AlertRule] = {}
         self._history: list[Alert] = []
         self._max_history = max_history
@@ -162,9 +174,17 @@ class AlertManager:
 
         Returns:
             The created ``AlertRule``.
+
+        Raises:
+            ValueError: If ``condition`` is not a supported condition.
         """
+        if condition not in self._RULE_CONDITIONS:
+            raise ValueError(
+                f"Unknown condition '{condition}'. Supported: {list(self._RULE_CONDITIONS)}. "
+                "Use add_threshold() for threshold alerts."
+            )
         if name is None:
-            name = f"{metric}_{condition}_{len(self._rules)}"
+            name = self._next_name(f"{metric}_{condition}")
 
         rule = AlertRule(
             name=name,
@@ -200,7 +220,7 @@ class AlertManager:
             The created ``AlertRule``.
         """
         if name is None:
-            name = f"{metric}_threshold_{len(self._rules)}"
+            name = self._next_name(f"{metric}_threshold")
 
         dir_enum = ThresholdDirection(direction.lower())
 
@@ -215,6 +235,14 @@ class AlertManager:
         )
         self._rules[name] = rule
         return rule
+
+    def _next_name(self, prefix: str) -> str:
+        """Return an auto-generated rule name that no earlier rule has used."""
+        while True:
+            name = f"{prefix}_{self._name_counter}"
+            self._name_counter += 1
+            if name not in self._rules:
+                return name
 
     def remove_rule(self, name: str) -> None:
         """Remove an alert rule by name.
@@ -273,15 +301,14 @@ class AlertManager:
                 continue
             if rule.metric != metric:
                 continue
-            if now - rule._last_fired < rule.cooldown_s:
-                continue
 
+            # Evaluate even during cooldown so a cross rule keeps its previous
+            # value up to date; the alert is only dropped, never fired late.
             alert = self._evaluate_rule(
                 rule, value, regime, previous_regime, metadata
             )
-            if alert is not None:
+            if alert is not None and now - rule._last_fired >= rule.cooldown_s:
                 rule._last_fired = now
-                rule._last_value = value
                 self._record_alert(alert)
                 fired.append(alert)
 
@@ -353,6 +380,7 @@ class AlertManager:
         elif (
             rule.condition == "threshold"
             and value is not None
+            and not math.isnan(value)
             and rule.threshold is not None
         ):
                 triggered = False
@@ -395,7 +423,7 @@ class AlertManager:
         """
         self._history.append(alert)
         if len(self._history) > self._max_history:
-            self._history = self._history[-self._max_history:]
+            self._history = self._history[len(self._history) - self._max_history:]
 
         # Fire rule-specific callback
         rule = self._rules.get(alert.rule_name)

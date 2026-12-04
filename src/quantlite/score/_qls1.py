@@ -1,13 +1,15 @@
 """Sharpe-ratio statistics exactly as frozen in methodology QLS-1.0.
 
-Attested scores are verified by recomputing them, so a QLS-1.0 score
-must reproduce bit for bit in every later library version. These are
-the formulas QLS-1.0 was published with. They are knowingly not the
-corrected forms now in :mod:`quantlite.forensics`: this standard error
-omits Mertens' SR^2/2 term and divides by n rather than n - 1, which
-makes it slightly too small. Correcting it here would change every
-QLS-1.0 score and fail the verification of scores already issued; a
-corrected methodology belongs in a new version, not in this one.
+Attested scores are verified by recomputing them, so a QLS-1.0 score,
+its grade, components and flags must come out the same in every later
+library version, and ``verify_artifact`` checks exactly those. These
+are the formulas QLS-1.0 was published with, and QLS-1.1 uses them
+unchanged. They are knowingly not the corrected forms now in
+:mod:`quantlite.forensics`: this standard error omits Mertens' SR^2/2
+term and divides by n rather than n - 1, which makes it slightly too
+small. Correcting it here would change every score issued under these
+versions and fail their verification; that correction belongs in a
+later methodology version.
 """
 
 from __future__ import annotations
@@ -20,9 +22,13 @@ __all__ = ["qls1_deflated_sharpe_ratio", "qls1_min_track_record_length"]
 
 
 def _qls1_sharpe_std(n_obs: int, skewness: float, kurtosis: float, sharpe: float) -> float:
-    return math.sqrt(
-        (1.0 - skewness * sharpe + ((kurtosis - 3.0) / 4.0) * sharpe**2) / n_obs
-    )
+    variance = (1.0 - skewness * sharpe + ((kurtosis - 3.0) / 4.0) * sharpe**2) / n_obs
+    # The frozen expression goes negative for a large per-period Sharpe with
+    # thin tails (a monthly record earning its volatility every month).
+    # Before 1.13 that raised "math domain error" and the record could not
+    # be scored at all, so no issued score depends on it. A standard error
+    # of zero lets the caller's own rule apply: certainty either way.
+    return math.sqrt(variance) if variance > 0.0 else 0.0
 
 
 def _qls1_psr(observed: float, benchmark: float, n_obs: int, skewness: float, kurtosis: float) -> float:

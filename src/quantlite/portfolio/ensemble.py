@@ -1,12 +1,15 @@
 """Ensemble allocators: blend multiple allocation strategies.
 
-Combines HRP, risk parity, Kelly, and Black-Litterman into a
-single consensus portfolio. Supports equal weighting,
-regime-confidence weighting, and inverse-error weighting schemes.
+Blends allocation strategies into a single portfolio. When no strategies
+are given, the defaults are Hierarchical Risk Parity and risk parity,
+computed from the returns; any other strategies are passed in as weight
+dictionaries. Supports equal weighting, regime-confidence weighting, and
+inverse-error weighting schemes.
 """
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -83,7 +86,8 @@ def ensemble_allocate(
     """Blend multiple allocation strategies into a single portfolio.
 
     If ``strategies`` is not provided, computes HRP and risk parity
-    from ``returns_df`` as default strategies.
+    from ``returns_df`` as default strategies. No Black-Litterman or Kelly
+    strategy is built.
 
     Args:
         returns_df: DataFrame of asset returns (assets as columns).
@@ -95,15 +99,61 @@ def ensemble_allocate(
             (required for ``"inverse_error"`` weighting).
         regime_confidences: Per-strategy regime confidence score
             (required for ``"regime_confidence"`` weighting).
-        market_caps: Market caps for BL (used if strategies not provided).
-        views: Views for BL (used if strategies not provided).
-        view_confidences: View confidences for BL.
-        kelly_returns: Returns for Kelly (used if strategies not provided).
+        market_caps: Has no effect and will be removed. Passing it emits a
+            ``FutureWarning``.
+        views: Has no effect and will be removed. Passing it emits a
+            ``FutureWarning``.
+        view_confidences: Has no effect and will be removed. Passing it emits a
+            ``FutureWarning``.
+        kelly_returns: Has no effect and will be removed. Passing it emits a
+            ``FutureWarning``.
 
     Returns:
         ``EnsembleResult`` with blended weights and agreement analysis.
+
+    Raises:
+        ValueError: If ``weighting`` is not one of the three names, or the
+            inputs that weighting needs (``strategy_errors`` for
+            ``"inverse_error"``, ``regime_confidences`` for
+            ``"regime_confidence"``) are missing.
+
+    Notes:
+        Before QuantLite 1.13 an unknown ``weighting``, or ``"inverse_error"``
+        without ``strategy_errors``, returned equal weights without a message:
+        ``weighting="bogus"`` gave 0.5 and 0.5 for two strategies. It now
+        raises.
     """
     names = list(returns_df.columns)
+
+    if weighting not in ("equal", "inverse_error", "regime_confidence"):
+        raise ValueError(
+            f"Unknown weighting {weighting!r}; use 'equal', 'inverse_error' or "
+            "'regime_confidence'"
+        )
+    if weighting == "inverse_error" and strategy_errors is None:
+        raise ValueError("weighting='inverse_error' needs strategy_errors; pass a dict of errors")
+    if weighting == "regime_confidence" and regime_confidences is None:
+        raise ValueError(
+            "weighting='regime_confidence' needs regime_confidences; pass a dict of scores"
+        )
+    unused = [
+        name
+        for name, value in (
+            ("market_caps", market_caps),
+            ("views", views),
+            ("view_confidences", view_confidences),
+            ("kelly_returns", kelly_returns),
+        )
+        if value is not None
+    ]
+    if unused:
+        warnings.warn(
+            f"ensemble_allocate: {', '.join(unused)} have no effect (no Black-Litterman or "
+            "Kelly strategy is built) and will be removed; pass such strategies in "
+            "`strategies` instead",
+            FutureWarning,
+            stacklevel=2,
+        )
 
     # Build default strategies if not provided
     if strategies is None:

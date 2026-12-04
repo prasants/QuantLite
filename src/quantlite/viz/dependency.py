@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
-from scipy.stats import rankdata
+from scipy.stats import gaussian_kde, rankdata
 
 from .theme import FEW_PALETTE, apply_few_theme, direct_label, require_matplotlib
 
@@ -84,8 +84,10 @@ def plot_copula_contour(
     grid_y = np.linspace(0.01, 0.99, 50)
     X, Y = np.meshgrid(grid_x, grid_y)
 
+    skipped_note = ("Density contour not drawn: the sample is degenerate "
+                    "(no spread in at least one direction).")
+    skipped = False
     try:
-        from scipy.stats import gaussian_kde
         gauss_kde = gaussian_kde(gauss_samples.T)
         Z_gauss = gauss_kde(np.vstack([X.ravel(), Y.ravel()])).reshape(X.shape)
         ax_main.contour(
@@ -93,8 +95,8 @@ def plot_copula_contour(
             colors=FEW_PALETTE["grey_mid"], linewidths=0.8,
             alpha=0.6, zorder=2,
         )
-    except Exception:
-        pass
+    except (np.linalg.LinAlgError, ValueError):
+        skipped = True
 
     # Fitted copula contour (blue)
     cop_samples = copula.simulate(5000, rng_seed=42)
@@ -106,8 +108,15 @@ def plot_copula_contour(
             colors=FEW_PALETTE["primary"], linewidths=1.2,
             zorder=3,
         )
-    except Exception:
-        pass
+    except (np.linalg.LinAlgError, ValueError):
+        skipped = True
+
+    if skipped:
+        ax_main.text(
+            0.5, 0.5, skipped_note, transform=ax_main.transAxes,
+            fontsize=8, ha="center", va="center",
+            color=FEW_PALETTE["grey_dark"], zorder=5,
+        )
 
     ax_main.set_xlim(0, 1)
     ax_main.set_ylim(0, 1)
@@ -153,7 +162,8 @@ def plot_correlation_matrix(
     """Plot a correlation heatmap with Few's diverging palette.
 
     Uses a muted blue-white-red diverging colourmap. Values annotated
-    in each cell. Optionally reordered by hierarchical clustering.
+    in each cell. Rows and columns keep the order of the input matrix;
+    nothing is reordered.
 
     Args:
         corr_matrix: Correlation DataFrame.
@@ -218,6 +228,13 @@ def plot_stress_correlation(
 
     Returns:
         Tuple of (Figure, array of Axes).
+
+    Notes:
+        The average change is the mean of stressed minus calm correlation over the
+        upper triangle (each pair once, diagonal excluded). Before QuantLite 1.13
+        it averaged a sub-block that included diagonal ones, which understated the
+        change for three or more assets (the three-asset example in the tests
+        showed +0.300 where the mean change over the pairs is +0.400).
     """
     require_matplotlib(backend)
 
@@ -247,14 +264,11 @@ def plot_stress_correlation(
         ax.set_title(f"{title} Period")
 
     # Average correlation change
-    mask = np.triu(np.ones(n, dtype=bool), k=1)
-    if n > 1:
-        avg_change = float(
-            stress_corr.values[np.ix_(mask.any(1), mask.any(0))].mean()
-            - calm_corr.values[np.ix_(mask.any(1), mask.any(0))].mean()
-        )
-    else:
-        avg_change = 0.0
+    # Mean of (stressed - calm) over the upper triangle, diagonal excluded.
+    iu = np.triu_indices(n, k=1)
+    avg_change = (
+        float(np.mean(stress_corr.values[iu] - calm_corr.values[iu])) if n > 1 else 0.0
+    )
 
     fig.suptitle(
         f"Correlation: Calm vs Stress (avg change: {avg_change:+.3f})",

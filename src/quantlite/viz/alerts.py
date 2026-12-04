@@ -32,20 +32,31 @@ def plot_alert_timeline(
 ) -> tuple[Figure, Axes]:
     """Plot a price series with alert trigger points marked.
 
-    Each alert is shown as a marker on the price line, colour-coded
+    Each alert is shown as a vertical line at its timestamp, colour-coded
     by type (regime change vs threshold breach).
 
     Args:
         timestamps: Time axis.
         prices: Price series.
         alert_indices: Indices into timestamps/prices where alerts fired.
-        alert_types: Type label per alert (e.g. "regime", "threshold").
+        alert_types: Type label per alert (e.g. "regime", "threshold"). When
+            given it must have one label per entry in ``alert_indices``.
         symbol: Instrument label.
         figsize: Figure dimensions.
 
     Returns:
         Tuple of (Figure, Axes).
+
+    Raises:
+        ValueError: If ``alert_types`` and ``alert_indices`` differ in length.
     """
+    if alert_types is not None and len(alert_types) != len(alert_indices):
+        raise ValueError(
+            f"alert_types has {len(alert_types)} labels but alert_indices has "
+            f"{len(alert_indices)} entries; give one type per alert, or pass "
+            "alert_types=None to treat every alert as a threshold alert."
+        )
+
     apply_few_theme()
     fig, ax = plt.subplots(figsize=figsize)
 

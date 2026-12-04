@@ -41,7 +41,7 @@ Decomposes Conditional Value at Risk into individual factor contributions, revea
 |-----|-------------|
 | `total_cvar` | Total CVaR at the given alpha level |
 | `factor_contributions` | Dict mapping factor name to CVaR contribution |
-| `residual_contribution` | CVaR from idiosyncratic risk |
+| `residual_contribution` | Intercept plus the mean residual in the tail; with the factor contributions it adds to `total_cvar` exactly |
 | `pct_contributions` | Dict of percentage contributions to total CVaR |
 
 **Example:**
@@ -132,7 +132,7 @@ Detects factor crowding by tracking rolling pairwise correlations. Rising correl
 
 | Key | Description |
 |-----|-------------|
-| `crowding_scores` | Array of rolling mean pairwise correlations |
+| `crowding_scores` | Array of rolling mean absolute pairwise correlations |
 | `current_score` | Latest crowding score |
 | `trend` | Linear slope of crowding score over time |
 | `is_crowded` | True if current score exceeds 0.7 |
@@ -162,7 +162,7 @@ tail_factor_beta(
 ) -> dict
 ```
 
-Estimates factor betas using only the worst alpha percentile of returns, revealing how factor exposures amplify during extreme drawdowns.
+For each factor, estimates its beta in the multiple regression restricted to the periods when that factor is in its own worst alpha fraction. Selecting on a regressor leaves least squares unbiased, so a constant beta gives a ratio of about 1. (Selecting on the portfolio's own return, as QuantLite did before 1.13, biases the beta towards zero.)
 
 **Parameters:**
 
@@ -180,8 +180,10 @@ Estimates factor betas using only the worst alpha percentile of returns, reveali
 | `tail_betas` | Dict of betas estimated from tail observations only |
 | `full_betas` | Dict of full-sample betas for comparison |
 | `beta_ratio` | Dict of tail/full beta ratios (amplification factor) |
-| `n_tail_obs` | Number of tail observations used |
-| `var_threshold` | Return threshold for tail classification |
+| `n_tail_obs` | Smallest number of tail periods used for any factor |
+| `var_threshold` | Alpha-quantile of the returns |
+| `n_tail_obs_by_factor` | Dict of tail periods used for each factor |
+| `factor_thresholds` | Dict of each factor's alpha-quantile, which defines its tail |
 
 **Example:**
 

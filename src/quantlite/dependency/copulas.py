@@ -7,8 +7,9 @@ dependence measurement. All copulas work in the bivariate case.
 
 from __future__ import annotations
 
+import warnings
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -45,7 +46,18 @@ def _to_uniform(data: np.ndarray) -> np.ndarray:
 
 @dataclass(frozen=True)
 class CopulaFitResult:
-    """Result of copula model selection."""
+    """Result of copula model selection.
+
+    Attributes:
+        name: Family name of the chosen copula.
+        copula: The fitted copula object.
+        log_likelihood: Log-likelihood of the data under the fitted copula.
+        aic: Akaike information criterion.
+        bic: Bayesian information criterion.
+        n_params: Number of fitted parameters.
+        failures: Families that could not be fitted, mapped to the reason.
+            Empty when every family fitted.
+    """
 
     name: str
     copula: Any
@@ -53,6 +65,7 @@ class CopulaFitResult:
     aic: float
     bic: float
     n_params: int
+    failures: dict[str, str] = field(default_factory=dict)
 
     def __repr__(self) -> str:
         return (
@@ -215,14 +228,25 @@ class StudentTCopula(BaseCopula):
         self.nu: float = 10.0
 
     def fit(self, data: np.ndarray) -> None:
-        """Fit via rank correlation (rho) and MLE for degrees of freedom.
+        """Fit rho from Kendall's tau and nu by maximum likelihood.
+
+        The correlation is ``rho = sin(pi * tau / 2)``, which holds for every
+        elliptical copula. The degrees of freedom are found by maximum
+        likelihood given rho, within the bounds ``2.1 <= nu <= 100``; a
+        sample that is closer to Gaussian than nu = 100 is fitted at 100.
 
         Args:
             data: Array of shape ``(n, 2)``.
+
+        Notes:
+            Before QuantLite 1.13 rho was set from Spearman's rho with the
+            Gaussian-copula relation ``2 sin(pi rho_s / 6)``, which is not
+            consistent for a t copula. On 20,000 draws with rho = 0.7 and
+            nu = 4 it returned 0.685; Kendall's tau returns 0.700.
         """
         u = _to_uniform(data)
-        rho_s, _ = spearmanr(u[:, 0], u[:, 1])
-        self.rho = float(2 * np.sin(np.pi * rho_s / 6))
+        tau, _ = kendalltau(u[:, 0], u[:, 1])
+        self.rho = float(np.sin(np.pi * float(tau) / 2))
 
         # MLE for nu, conditional on rho
         u_clipped = np.clip(u, 1e-10, 1 - 1e-10)
@@ -344,7 +368,14 @@ class ClaytonCopula(BaseCopula):
         tau, _ = kendalltau(u[:, 0], u[:, 1])
         tau = float(tau)
         if tau <= 0:
-            self.theta = 0.01  # near-independence
+            warnings.warn(
+                f"ClaytonCopula.fit: the data's Kendall tau is {tau:.4f}, which is not "
+                "positive. The Clayton family cannot represent negative or zero dependence, "
+                "so the fit is at its independence limit (theta = 0.01).",
+                UserWarning,
+                stacklevel=2,
+            )
+            self.theta = 0.01  # independence limit
         else:
             self.theta = max(2 * tau / (1 - tau), 0.01)
 
@@ -421,7 +452,14 @@ class GumbelCopula(BaseCopula):
         tau, _ = kendalltau(u[:, 0], u[:, 1])
         tau = float(tau)
         if tau <= 0:
-            self.theta = 1.01  # near-independence
+            warnings.warn(
+                f"GumbelCopula.fit: the data's Kendall tau is {tau:.4f}, which is not "
+                "positive. The Gumbel family cannot represent negative or zero dependence, "
+                "so the fit is at its independence limit (theta = 1.01).",
+                UserWarning,
+                stacklevel=2,
+            )
+            self.theta = 1.01  # independence limit
         else:
             self.theta = max(1 / (1 - tau), 1.01)
 
@@ -474,19 +512,18 @@ class GumbelCopula(BaseCopula):
         u = np.clip(u, 1e-10, 1 - 1e-10)
         theta = self.theta
 
-        t1 = (-np.log(u[:, 0])) ** theta
-        t2 = (-np.log(u[:, 1])) ** theta
-        s = t1 + t2
-        C = np.exp(-s ** (1 / theta))
-
-        # Bivariate density via second mixed partial
+        # c(u, v) = exp(-A) (x y)^(theta-1) / (u v) * s^(1/theta - 2) * (A + theta - 1)
+        # with x = -ln u, y = -ln v, s = x^theta + y^theta, A = s^(1/theta).
+        lx = np.log(-np.log(u[:, 0]))
+        ly = np.log(-np.log(u[:, 1]))
+        log_s = np.logaddexp(theta * lx, theta * ly)
+        big_a = np.exp(log_s / theta)
         log_c = (
-            np.log(C)
-            + np.log(s ** (1 / theta) + theta - 1)
-            + (1 / theta - 1) * np.log(s)
-            + (theta - 1) * (np.log(-np.log(u[:, 0])) + np.log(-np.log(u[:, 1])))
-            - np.log(u[:, 0]) - np.log(u[:, 1])
-            - np.log(-np.log(u[:, 0])) - np.log(-np.log(u[:, 1]))
+            -big_a
+            + (theta - 1) * (lx + ly)
+            + np.exp(lx) + np.exp(ly)
+            + (1 / theta - 2) * log_s
+            + np.log(big_a + theta - 1)
         )
         return float(np.sum(log_c))
 
@@ -518,41 +555,48 @@ class FrankCopula(BaseCopula):
     def fit(self, data: np.ndarray) -> None:
         """Fit via Kendall's tau inversion (numerical).
 
+        Solves ``tau(theta) = tau`` for ``|theta|`` up to 1000, which covers
+        ``|tau|`` up to 0.99. For ``|tau| < 0.01`` the small-tau relation
+        ``theta = 9 * tau`` is used. For ``|tau| > 0.99`` theta is set to
+        +/-1000 and a ``UserWarning`` is raised.
+
         Args:
             data: Array of shape ``(n, 2)``.
+
+        Raises:
+            ValueError: If Kendall's tau is undefined (a constant column).
+
+        Notes:
+            Before QuantLite 1.13 the search stopped at theta = 50 and, when
+            no root was found (Kendall tau above about 0.92), set theta to
+            0.01, which is independence. Data with tau 0.94 were fitted with
+            theta = 0.01 where the inversion gives about 60.
         """
         u = _to_uniform(data)
         tau, _ = kendalltau(u[:, 0], u[:, 1])
         tau = float(tau)
+        if not np.isfinite(tau):
+            raise ValueError(
+                "FrankCopula.fit: Kendall's tau is undefined, usually because a column is "
+                "constant. Pass data with variation in both columns."
+            )
 
-        # tau = 1 - 4/theta * (1 - D_1(theta))
-        # where D_1 is the first Debye function
-        # Solve numerically
-        def _debye1(t: float) -> float:
-            if abs(t) < 1e-10:
-                return 1.0
-            from scipy.integrate import quad
-            result, _ = quad(lambda x: x / (np.exp(x) - 1), 0, t)
-            return float(result / t)
-
-        def tau_from_theta(t: float) -> float:
-            if abs(t) < 1e-10:
-                return 0.0
-            return 1 - 4 / t * (1 - _debye1(t))
-
-        def objective(t: float) -> float:
-            return tau_from_theta(t) - tau
-
-        # Search for theta
         if abs(tau) < 0.01:
-            self.theta = 0.01
+            self.theta = 9.0 * tau
+        elif abs(tau) > 0.99:
+            warnings.warn(
+                f"FrankCopula.fit: |Kendall tau| = {abs(tau):.4f} is above 0.99, beyond what "
+                f"the fit resolves. Theta is set to {np.sign(tau) * _FRANK_THETA_MAX:.0f}, "
+                "the end of the search bracket.",
+                UserWarning,
+                stacklevel=2,
+            )
+            self.theta = float(np.sign(tau) * _FRANK_THETA_MAX)
         else:
-            try:
-                sign = 1 if tau > 0 else -1
-                result = optimize.brentq(objective, sign * 0.01, sign * 50)
-                self.theta = float(result)
-            except ValueError:
-                self.theta = 0.01
+            root = optimize.brentq(
+                lambda t: _frank_tau(t) - abs(tau), 0.05, _FRANK_THETA_MAX, xtol=1e-12
+            )
+            self.theta = float(np.sign(tau) * root)
 
     def simulate(self, n: int, rng_seed: int | None = None) -> np.ndarray:
         """Simulate from Frank copula using conditional method.
@@ -572,13 +616,17 @@ class FrankCopula(BaseCopula):
         if abs(theta) < 1e-10:
             return np.column_stack([u1, rng.uniform(size=n)])
 
-        # Conditional inverse
-        u2 = -np.log(
-            1 + w * (np.exp(-theta) - 1) / (
-                w + (1 - w) * np.exp(-theta * u1)
-            )
-        ) / theta
+        # Conditional inverse, written in logs so that large |theta| does not
+        # overflow. A negative theta is the positive-theta copula with the
+        # second margin reflected.
+        t = abs(theta)
+        with np.errstate(divide="ignore"):
+            log_num = np.logaddexp(np.log1p(-w) - t * u1, np.log(w) - t)
+            log_den = np.logaddexp(np.log(w), np.log1p(-w) - t * u1)
+        u2 = -(log_num - log_den) / t
         u2 = np.clip(u2, 0, 1)
+        if theta < 0:
+            u2 = 1 - u2
         return np.column_stack([u1, u2])
 
     def log_likelihood(self, data: np.ndarray) -> float:
@@ -597,15 +645,17 @@ class FrankCopula(BaseCopula):
         if abs(theta) < 1e-10:
             return 0.0
 
-        et = np.exp(-theta)
-        etu1 = np.exp(-theta * u[:, 0])
-        etu2 = np.exp(-theta * u[:, 1])
-        etu12 = np.exp(-theta * (u[:, 0] + u[:, 1]))
-
-        num = -theta * (et - 1) * etu12
-        den = ((et - 1) + (etu1 - 1) * (etu2 - 1)) ** 2
-
-        log_c = np.log(np.abs(num)) - np.log(np.abs(den))
+        # c = t (1 - e^-t) e^{-t(u+v)} / D^2 with
+        # D = e^{-tu} (1 - e^{-tv}) + e^{-tv} (1 - e^{-t(1-v)}); a negative theta
+        # is the positive-theta density at (u, 1 - v).
+        t = abs(theta)
+        a = u[:, 0]
+        b = 1 - u[:, 1] if theta < 0 else u[:, 1]
+        log_d = np.logaddexp(
+            -t * a + np.log(-np.expm1(-t * b)),
+            -t * b + np.log(-np.expm1(-t * (1 - b))),
+        )
+        log_c = np.log(t) + np.log(-np.expm1(-t)) - t * (a + b) - 2 * log_d
         return float(np.sum(log_c))
 
     def n_params(self) -> int:
@@ -623,14 +673,43 @@ class FrankCopula(BaseCopula):
         return f"FrankCopula(theta={self.theta:.4f})"
 
 
+_FRANK_THETA_MAX = 1000.0
+
+
+def _frank_debye1(t: float) -> float:
+    """First Debye function ``D_1(t) = (1/t) int_0^t x / (e^x - 1) dx`` for ``t > 0``."""
+    if t < 2.0:
+        from scipy.integrate import quad
+
+        value, _ = quad(lambda x: 1.0 if x < 1e-12 else x / np.expm1(x), 0.0, t)
+        return float(value / t)
+    # Closed form from the tail integral: pi^2 / 6 - [-t ln(1 - e^-t) + Li2(e^-t)].
+    z = np.exp(-t)
+    tail = -t * np.log1p(-z) + special.spence(1 - z)
+    return float((np.pi**2 / 6 - tail) / t)
+
+
+def _frank_tau(t: float) -> float:
+    """Kendall's tau of the Frank copula for ``t > 0``: ``1 - 4 (1 - D_1(t)) / t``."""
+    return 1 - 4 * (1 - _frank_debye1(t)) / t
+
+
 def select_best_copula(data: np.ndarray) -> CopulaFitResult:
     """Fit all copulas and return the best by AIC.
+
+    The Student-t copula's degrees of freedom are searched within
+    ``2.1 <= nu <= 100``.
 
     Args:
         data: Array of shape ``(n, 2)`` with raw observations.
 
     Returns:
-        A ``CopulaFitResult`` for the best-fitting copula.
+        A ``CopulaFitResult`` for the best-fitting copula. Its ``failures``
+        field lists any family that could not be fitted and why.
+
+    Raises:
+        RuntimeError: If no family could be fitted; the message lists the
+            reason for each.
     """
     copulas: list[tuple[str, BaseCopula]] = [
         ("Gaussian", GaussianCopula()),
@@ -641,11 +720,15 @@ def select_best_copula(data: np.ndarray) -> CopulaFitResult:
     ]
 
     results: list[CopulaFitResult] = []
+    failures: dict[str, str] = {}
     n = data.shape[0]
 
     for name, cop in copulas:
         try:
-            cop.fit(data)
+            with warnings.catch_warnings():
+                # A family at its independence limit is reported by its AIC.
+                warnings.simplefilter("ignore", UserWarning)
+                cop.fit(data)
             ll = cop.log_likelihood(data)
             k = cop.n_params()
             aic = 2 * k - 2 * ll
@@ -654,10 +737,12 @@ def select_best_copula(data: np.ndarray) -> CopulaFitResult:
                 name=name, copula=cop, log_likelihood=ll,
                 aic=aic, bic=bic, n_params=k,
             ))
-        except Exception:
-            continue
+        except Exception as exc:
+            failures[name] = f"{type(exc).__name__}: {exc}"
 
     if not results:
-        raise RuntimeError("No copula could be fitted to the data")
+        reasons = "; ".join(f"{k}: {v}" for k, v in failures.items())
+        raise RuntimeError(f"No copula could be fitted to the data. Reasons: {reasons}")
 
-    return min(results, key=lambda r: r.aic)
+    best = min(results, key=lambda r: r.aic)
+    return replace(best, failures=failures)

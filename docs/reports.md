@@ -18,7 +18,7 @@ tearsheet(result, save="portfolio_report.html")
 
 ## API Reference
 
-### `tearsheet(backtest_result, save, sections, title, commentary)`
+### `tearsheet(backtest_result, save, sections, title, commentary, *, freq=252)`
 
 Generate a complete tearsheet report.
 
@@ -31,6 +31,7 @@ Generate a complete tearsheet report.
 | `sections` | `list[str] \| None` | `None` (all but `factors`) | Sections to include |
 | `title` | `str` | `"Portfolio Tearsheet"` | Report title |
 | `commentary` | `str \| None` | `None` | Optional commentary paragraph |
+| `freq` | `int` | `252` | Periods per year of the backtest (12 for monthly data). Every annualised figure uses it, and the report states it beside them |
 
 **Returns:** HTML content as a string.
 
@@ -64,7 +65,7 @@ tearsheet(result, sections=["drawdown"], save="drawdown.html")
 
 ### Monthly Returns (`monthly`)
 
-Heatmap of monthly returns by year and month. Requires a `DatetimeIndex` on the portfolio value series.
+Heatmap of monthly returns by year and month, each column headed with its calendar month. A month's return is the period returns dated in it, compounded. The first month counts from the first value of the series, so the cells compound to the total return in the summary. Requires a `DatetimeIndex` on the portfolio value series and at least two calendar months.
 
 ```python
 tearsheet(result, sections=["monthly"], save="monthly.html")
@@ -80,7 +81,7 @@ tearsheet(result, sections=["rolling"], save="rolling.html")
 
 ### Regime Analysis (`regimes`)
 
-Per-regime metrics table showing annualised return, volatility, and Sharpe ratio for each regime. Requires `regime_labels` on the backtest result.
+Per-regime metrics table showing the arithmetic mean return (annualised as mean times `freq`), volatility, and Sharpe ratio for each regime. This is not the compound annual return the summary prints, and the column is headed to say so. A return is paired with the label of the date it ends on: pass one label per portfolio value (the first is dropped) or one per return. Any other length raises `ValueError`. Requires `regime_labels` on the backtest result.
 
 ```python
 tearsheet(result, sections=["regimes"], save="regimes.html")
@@ -132,7 +133,7 @@ tearsheet(
 
 ### PDF Generation
 
-PDF output uses weasyprint when available for full-fidelity rendering. Without weasyprint, a minimal fallback PDF is generated.
+PDF output uses weasyprint when available for full-fidelity rendering. Without weasyprint, or without its system library (pango), a one-page placeholder PDF is written, a `UserWarning` says so, and the same sentence is printed on the page. Saving with an `.html` name gives the full report.
 
 ```bash
 # Full PDF support (HTML reports need nothing extra)
@@ -143,25 +144,28 @@ pip install quantlite[pdf]
 
 ```python
 import numpy as np
+import pandas as pd
 from quantlite import run_backtest, BacktestConfig
 from quantlite.report import tearsheet
 from quantlite.data_generation import correlated_gbm
 
-# Generate synthetic data
+# Generate synthetic data: three uncorrelated assets, two years of daily prices
+vols = np.array([0.15, 0.25, 0.10])
 prices = correlated_gbm(
-    n_assets=3,
-    n_steps=504,
-    mu=[0.08, 0.12, 0.06],
-    sigma=[0.15, 0.25, 0.10],
-    corr_matrix=np.eye(3),
+    S0_list=[100, 100, 100],
+    mu_list=[0.08, 0.12, 0.06],
+    cov_matrix=np.diag(vols**2),
+    steps=504,
+    rng_seed=1,
 )
+prices.index = pd.bdate_range("2023-01-02", periods=len(prices))
 
 # Run backtest
 config = BacktestConfig(initial_capital=100_000)
 
 def equal_weight(ctx):
-    n = len(ctx.assets)
-    return {a: 1.0 / n for a in ctx.assets}
+    names = list(ctx.current_prices.index)
+    return {name: 1.0 / len(names) for name in names}
 
 result = run_backtest(prices, equal_weight, config)
 

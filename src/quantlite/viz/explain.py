@@ -249,8 +249,13 @@ def plot_regime_summary(
     dates: pd.DatetimeIndex | None = None,
     title: str = "Regime Summary",
     save_path: str | None = None,
+    *,
+    freq: int = 252,
 ) -> Figure:
     """Multi-panel regime summary: timeline on top, stats table below.
+
+    The top panel plots the cumulative return, ``prod(1 + r) - 1``, so returns of
+    +10% and +10% plot as 0.10 and 0.21.
 
     Args:
         returns: Portfolio or asset returns.
@@ -259,9 +264,18 @@ def plot_regime_summary(
         dates: Optional datetime index for the x-axis.
         title: Chart title.
         save_path: Optional file path.
+        freq: Periods per year, used to annualise the volatility in the fallback
+            table (shown when ``regime_stats`` is not given).
 
     Returns:
         Matplotlib Figure.
+
+    Notes:
+        Before QuantLite 1.13 the line under the "Cumulative Return" label was the
+        growth of one unit, ``prod(1 + r)``: returns of +10% and +10% ended at 1.21
+        where the cumulative return is 0.21. The fallback table also used the
+        population standard deviation and a fixed 252; it now uses the sample
+        standard deviation (``ddof=1``) and ``freq``.
     """
     fig, (ax_top, ax_bot) = plt.subplots(
         2, 1, figsize=(14, 8), height_ratios=[3, 1],
@@ -303,7 +317,7 @@ def plot_regime_summary(
                 ax_top.axvspan(s, e, alpha=0.15, color=colour)
 
     # Cumulative returns
-    cum = np.cumprod(1 + ret)
+    cum = np.cumprod(1 + ret) - 1
     ax_top.plot(x, cum, color=FEW_PALETTE["grey_dark"], linewidth=1.2)
     ax_top.set_ylabel("Cumulative Return", fontsize=10)
     ax_top.set_title(title, fontsize=13, fontweight="bold", pad=12)
@@ -324,9 +338,10 @@ def plot_regime_summary(
         for regime in unique:
             mask = labels == regime
             r = ret[mask]
+            vol_text = f"{np.std(r, ddof=1) * np.sqrt(freq):.1%}" if len(r) > 1 else "n/a (1 obs)"
             table_data.append([
                 str(regime), str(mask.sum()),
-                f"{np.mean(r):.4%}", f"{np.std(r) * np.sqrt(252):.1%}",
+                f"{np.mean(r):.4%}", vol_text,
             ])
 
     table = ax_bot.table(
@@ -482,14 +497,33 @@ def plot_whatif_tornado(
 
     Returns:
         Matplotlib Figure.
+
+    Raises:
+        KeyError: If the base case or any scenario lacks ``metric``.
+
+    Notes:
+        Before QuantLite 1.13 a missing metric was read as 0, so with a base
+        ``cvar_95`` of 0.05 a scenario without the key was drawn as a change of
+        -0.05. It now raises.
     """
+    if metric not in base_metrics:
+        raise KeyError(
+            f"base case has no metric {metric!r}; available: {sorted(base_metrics)}. "
+            "Add it to base_metrics or choose another metric."
+        )
+    for name, metrics_dict in scenario_metrics.items():
+        if metric not in metrics_dict:
+            raise KeyError(
+                f"scenario {name!r} has no metric {metric!r}; available: "
+                f"{sorted(metrics_dict)}. Add it to the scenario or choose another metric."
+            )
     fig, ax = few_figure(figsize=(12, 6))
     apply_few_theme()
 
-    base_val = base_metrics.get(metric, 0)
+    base_val = base_metrics[metric]
     deltas = {}
     for name, metrics_dict in scenario_metrics.items():
-        deltas[name] = metrics_dict.get(metric, 0) - base_val
+        deltas[name] = metrics_dict[metric] - base_val
 
     # Sort by absolute impact
     sorted_items = sorted(deltas.items(), key=lambda x: abs(x[1]))
@@ -538,10 +572,29 @@ def plot_correlation_stress(
 
     Returns:
         Matplotlib Figure.
+
+    Raises:
+        ValueError: If the two matrices do not hold the same assets.
+
+    Notes:
+        The stressed matrix is reindexed (rows and columns) to the order of
+        ``normal_corr``, so both panels carry the right asset names. Before
+        QuantLite 1.13 both panels were labelled with the first matrix's order,
+        so a stressed matrix in another order had its cells given wrong names.
     """
+    order = normal_corr.columns.tolist()
+    for axis_name, labels_found in (
+        ("columns", stressed_corr.columns.tolist()),
+        ("rows", stressed_corr.index.tolist()),
+    ):
+        if set(labels_found) != set(order) or len(labels_found) != len(order):
+            raise ValueError(
+                f"stressed_corr {axis_name} {labels_found} do not hold the same assets as "
+                f"normal_corr columns {order}; pass matrices over the same assets."
+            )
+    stressed_corr = stressed_corr.reindex(index=order, columns=order)
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6))
     apply_few_theme()
-    pass
 
     for ax, data, subtitle in [
         (ax1, normal_corr.values, "Normal"),

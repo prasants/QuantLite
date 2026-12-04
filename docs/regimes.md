@@ -73,13 +73,17 @@ print(f"Shape: {probs.shape}")  # (n_obs, n_regimes)
 # probs[t, k] = P(regime_t = k | all observations)
 ```
 
+State 0 is always the state with the lowest mean, in `model.means`, `model.regime_labels`, `predict_regimes` and these probabilities alike.
+
+`regime_labels`, `predict_regimes` and `regime_probabilities` use the whole sample, so the value for period `t` depends on observations after `t`. They describe the past and are not a signal that was available at the time. For a live signal use the online detector (`quantlite.regimes.online.OnlineRegimeDetector`), whose probabilities use only past data.
+
 ## Changepoint Detection (`quantlite.regimes.changepoint`)
 
 Unlike HMM (which assumes recurring regimes), changepoint detection identifies one-off structural breaks where the statistical properties of the series change permanently.
 
 ### CUSUM Detection
 
-The CUSUM (Cumulative Sum) algorithm tracks standardised cumulative deviations from the mean, flagging a changepoint when the cumulative sum exceeds a penalty threshold:
+The CUSUM (Cumulative Sum) algorithm is the two-sided tabular CUSUM (Page, 1954), run on the mean and on the spread. The reference window is the first third of the series, at least 20 and at most 100 points. Returns are centred on its median, divided by its MAD x 1.4826 and clipped to plus or minus 3. That series and its absolute value are each standardised by their own mean and standard deviation over the reference window, giving `z` for the mean and `w` for the spread. Both have mean 0 and standard deviation 1 before a break, whether returns are normal or fat-tailed. The sums `C+ = max(0, C+ + z - k)` and `C- = max(0, C- - z - k)` flag an increase or a decrease in the mean when either passes the threshold `h`; the same pair on `w` flags increases and decreases in volatility. At an alarm one change point is recorded, the sums are reset, and the reference is re-estimated from the points that follow. An alarm uses only data up to its own index, and none can occur inside a reference window. CUSUM needs at least 60 observations:
 
 ```python
 from quantlite.regimes.changepoint import detect_changepoints
@@ -92,12 +96,12 @@ post_break = rng.normal(-0.001, 0.02, 500)
 returns = np.concatenate([pre_break, post_break])
 
 # CUSUM detection
-cps = detect_changepoints(returns, method="cusum", penalty=5.0)
+cps = detect_changepoints(returns, method="cusum")  # penalty is h, in standard deviations
 for cp in cps:
     print(f"Index {cp.index}: confidence={cp.confidence:.2f}, direction={cp.direction}")
 ```
 
-Higher penalty values produce fewer, more confident detections.
+The default `penalty` for CUSUM is 11 standard deviations, and `allowance` (the reference value `k`) is 0.5. The textbook threshold of 5 has an in-control average run length of about 470 periods, so on a 500-point series about two in three would alarm with no break at all. With 11, about 3% of 500-point series with no break raise an alarm, whether normal or Student-t with 3 or 4 degrees of freedom, and about 15% of 2,500-point series. A break at the midpoint of a 500-point series is found every time for a mean shift of one standard deviation or a doubling of volatility. Higher values produce fewer detections. The `confidence` of a CUSUM change point is its alarm statistic divided by twice the threshold, capped at 1; it is a score, not a probability.
 
 ### Bayesian Online Changepoint Detection
 
@@ -109,7 +113,7 @@ for cp in cps:
     print(f"Index {cp.index}: confidence={cp.confidence:.2f}, direction={cp.direction}")
 ```
 
-The penalty parameter controls the hazard rate (1/penalty = prior probability of a changepoint at each step). Higher values mean fewer expected changepoints.
+The penalty parameter is the expected run length in periods (1/penalty = prior probability of a changepoint at each step), and defaults to 250. Higher values mean fewer expected changepoints. The prior is set from the whole series, so these detections are retrospective. The `confidence` is the posterior probability mass on run lengths below 5 at the detection step, with a floor of 0.3; it is not the probability that a break occurred.
 
 ### Working with DatetimeIndex
 
@@ -186,7 +190,7 @@ VaR weighted by current regime probabilities, rather than unconditional VaR whic
 ```python
 from quantlite.regimes.conditional import regime_aware_var
 
-# Using empirical regime frequencies
+# Using empirical regime frequencies: the 5% quantile of the regime mixture
 rvar = regime_aware_var(returns, model.regime_labels, alpha=0.05)
 print(f"Regime-aware VaR (95%): {rvar:.4f}")
 
@@ -196,6 +200,8 @@ crisis_probs = np.array([0.7, 0.3])  # 70% weight on crisis regime
 rvar_stressed = regime_aware_var(returns, model.regime_labels, alpha=0.05, current_probs=crisis_probs)
 print(f"Stressed regime VaR:    {rvar_stressed:.4f}")
 ```
+
+The default `method="mixture"` returns the alpha quantile of the mixture, in which each observation in regime `k` carries weight `p_k / n_k`. `method="average"` returns the probability-weighted average of the per-regime VaRs, which understates the mixture's VaR (with two equally likely regimes of 1% and 5% volatility, -4.94% against -6.41%). Before 1.13 the average was the only behaviour.
 
 ## Combining Approaches
 

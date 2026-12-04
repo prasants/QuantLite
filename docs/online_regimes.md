@@ -79,11 +79,12 @@ Streaming regime detector using windowed HMM inference.
 - `is_fitted`: whether the detector has a fitted model
 - `current_regime`: current regime index, or `None` if not yet fitted
 - `history`: list of all `RegimeUpdate` results
+- `notes`: notes on refits that failed and left the previous fit in place
 
 **Methods:**
 
 - `fit(returns)`: pre-train on historical return data
-- `update(observation) -> RegimeUpdate`: process a new observation
+- `update(observation) -> RegimeUpdate`: process a new observation; a NaN or infinite value raises `ValueError`
 - `batch_update(observations) -> list[RegimeUpdate]`: process multiple observations
 - `reset()`: reset to initial state
 
@@ -255,7 +256,7 @@ The detector maintains a `deque` of size `window_size` (default 252). On each `u
 
 1. The new observation is appended to the window (oldest observation is dropped if the window is full)
 2. The full window is passed to the HMM for Viterbi/forward-backward inference
-3. The posterior probabilities for the **last** observation determine the current regime
+3. The posterior probabilities for the **last** observation determine the current regime. They are filtered probabilities: they use only data up to that observation, so they are a signal that was available at the time. Regime 0 is the state with the lowest mean after every fit and refit
 4. If `refit_interval` updates have passed since the last fit, the HMM parameters are re-estimated from the current window
 
 This means:

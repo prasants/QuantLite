@@ -92,9 +92,9 @@ Compute eigenvector centrality for each node. Unlike simple degree centrality (w
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `adjacency_matrix` | array-like | Square adjacency matrix (symmetric for undirected networks) |
-| `max_iter` | int | Maximum power iteration steps (default 100) |
+| `max_iter` | int | Maximum power iteration steps, used for a non-symmetric matrix or a repeated largest eigenvalue (default 100) |
 
-**Returns:** Array of centrality scores, normalised to sum to 1.
+**Returns:** Array of centrality scores, normalised to sum to 1. A symmetric matrix is solved with an eigendecomposition, so a star or other bipartite graph gives the hub its true weight (1/3 for the hub of a 5-node star, 1/6 for each leaf). A non-symmetric matrix uses power iteration on `A + I`. If the largest eigenvalue is repeated (a disconnected graph) the answer is not unique, and the limit of power iteration on `A + I` from a uniform start is returned.
 
 **Interpretation:**
 
@@ -132,14 +132,14 @@ cascade_simulation(
 ) -> dict
 ```
 
-Simulate shock propagation through a network. At each round, shocked nodes transmit `shock * propagation_factor * edge_weight` to their neighbours. The simulation converges when transmitted shocks become negligible.
+Simulate shock propagation through a network. At each round, shocked nodes transmit `shock * propagation_factor * edge_weight` to their neighbours. A shock is passed back to the node it came from along the same edge. The simulation converges when transmitted shocks become negligible.
 
 **Parameters:**
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `adjacency_matrix` | array-like | Square adjacency matrix with edge weights |
-| `shock_node` | int | Index of the initially shocked node |
+| `shock_node` | int | Index of the initially shocked node, from 0 to n - 1; anything else raises `ValueError` |
 | `shock_magnitude` | float | Initial shock magnitude (default -0.5, i.e., 50% loss) |
 | `propagation_factor` | float | Fraction of shock transmitted per edge (default 0.7) |
 | `max_rounds` | int | Maximum simulation rounds (default 10) |
@@ -199,7 +199,7 @@ Detect communities using spectral clustering on the graph Laplacian. Automatical
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `adjacency_matrix` | array-like | Square adjacency matrix (symmetric) |
-| `n_communities` | int or None | Number of communities; if None, uses eigengap heuristic |
+| `n_communities` | int or None | Number of communities; if None, uses the eigengap heuristic on the normalised Laplacian; a connected graph with no clear structure comes back as one community |
 
 **Returns:** Array of integer community labels, one per node.
 

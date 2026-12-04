@@ -10,36 +10,62 @@ import numpy as np
 
 
 def effective_number_of_bets(weights, covariance_matrix):
-    """Compute eigenvalue-based Effective Number of Bets (ENB).
+    """Compute the Effective Number of Bets (ENB) of a portfolio.
 
-    ENB = exp(entropy of PCA-explained variance). A portfolio of 10
-    assets might have only 3 effective bets if they are correlated.
+    Meucci (2009), "Managing Diversification". With the covariance
+    ``Sigma = E Lambda E'``, the exposures to the principal portfolios are
+    ``w~ = E'w`` and each carries the share of portfolio variance
+    ``p_i = w~_i^2 lambda_i / (w' Sigma w)``. ENB is the exponential of the
+    entropy of those shares, ``exp(-sum p_i ln p_i)``. Identity covariance
+    with equal weights on ``n`` assets gives ``n``; a portfolio whose
+    variance sits in one principal portfolio gives 1.
 
     Parameters
     ----------
     weights : array-like
-        Portfolio weights.
+        Portfolio weights, one per asset.
     covariance_matrix : array-like
         Covariance matrix of asset returns.
 
     Returns
     -------
     float
-        Effective number of bets.
+        Effective number of bets. 1.0 when the portfolio has no variance.
+
+    Raises
+    ------
+    ValueError
+        If the weights and the covariance matrix differ in size, or the
+        covariance matrix is not square.
+
+    Notes
+    -----
+    Before QuantLite 1.13 the ``weights`` were ignored and the result was the
+    entropy of the covariance eigenvalue shares, the same for every
+    portfolio. For covariance ``diag(0.04, 0.01)`` and weights ``(0.9, 0.1)``
+    it returned 1.65; the portfolio's own ENB is 1.0211.
     """
     cov = np.asarray(covariance_matrix, dtype=float)
+    w = np.asarray(weights, dtype=float).ravel()
+    if cov.ndim != 2 or cov.shape[0] != cov.shape[1]:
+        raise ValueError(f"covariance_matrix must be square, got shape {cov.shape}")
+    if cov.shape[0] != w.shape[0]:
+        raise ValueError(
+            f"weights has {w.shape[0]} entries but covariance_matrix is "
+            f"{cov.shape[0]} by {cov.shape[0]}; give one weight per asset"
+        )
 
-    eigenvalues = np.linalg.eigvalsh(cov)
-    eigenvalues = eigenvalues[eigenvalues > 1e-15]
+    eigenvalues, eigenvectors = np.linalg.eigh(cov)
+    eigenvalues = np.clip(eigenvalues, 0.0, None)
+    exposures = eigenvectors.T @ w
+    contributions = exposures ** 2 * eigenvalues
+    total = contributions.sum()
 
-    if len(eigenvalues) == 0:
+    if total <= 1e-15:
         return 1.0
 
-    # Proportions of explained variance
-    total = eigenvalues.sum()
-    props = eigenvalues / total
-
-    # Shannon entropy
+    props = contributions / total
+    props = props[props > 1e-15]
     entropy = -np.sum(props * np.log(props))
 
     return float(np.exp(entropy))
@@ -48,9 +74,12 @@ def effective_number_of_bets(weights, covariance_matrix):
 def entropy_diversification(weights):
     """Compute information-theoretic diversification measure.
 
-    Shannon entropy of the weight distribution, normalised to [0, 1].
-    Uniform weights yield maximum diversification (1.0); a single
-    concentrated position yields minimum (0.0).
+    Shannon entropy of the weight distribution, normalised to [0, 1] by the
+    log of the number of positions held (the non-zero weights), not of all
+    assets in the vector. Uniform weights across the held positions yield
+    maximum diversification (1.0); a single concentrated position yields
+    minimum (0.0). Weights of ``[0.5, 0.5, 0, 0]`` give 1.0, the same as
+    ``[0.5, 0.5]``: two equal positions, however many assets were available.
 
     Parameters
     ----------
@@ -81,8 +110,24 @@ def entropy_diversification(weights):
     return float(entropy / max_entropy)
 
 
+def _cvar(series, alpha):
+    """Positive loss: mean of the worst ``ceil(alpha * n)`` values, negated."""
+    n = len(series)
+    k = max(1, int(np.ceil(round(alpha * n, 9))))
+    worst = np.sort(series)[:k]
+    return float(-worst.mean())
+
+
 def tail_diversification(returns_df, weights, alpha=0.05):
     """Compare diversification in normal times versus the tail.
+
+    ``normal_diversification`` is the diversification ratio of Choueifaty and
+    Coignard (2008), ``sum(w_i sigma_i) / sigma_p``, the same number as
+    :func:`diversification_ratio`. ``tail_diversification`` is the same ratio
+    for expected shortfall: ``sum(w_i CVaR_i) / CVaR_p``, each CVaR taken on
+    that series' own worst ``alpha`` fraction (the standalone tail risks over
+    the portfolio's tail risk). Both are 1.0 for identical assets and above 1
+    when diversification reduces risk.
 
     Parameters
     ----------
@@ -91,33 +136,43 @@ def tail_diversification(returns_df, weights, alpha=0.05):
     weights : array-like
         Portfolio weights.
     alpha : float, optional
-        Tail percentile (default 0.05).
+        Tail fraction (default 0.05): the worst ``ceil(alpha * n)``
+        observations of each series.
 
     Returns
     -------
     dict
         Dictionary with 'normal_diversification',
-        'tail_diversification', and 'tail_concentration_ratio'.
+        'tail_diversification', and 'tail_concentration_ratio'
+        (tail divided by normal; above 1 means the tails diversify more than
+        the bulk). A ratio is 1.0 when its denominator is zero.
+
+    Notes
+    -----
+    Before QuantLite 1.13 ``normal_diversification`` was
+    ``sqrt(sum(w_i^2 var_i)) / sigma_p``, which is not the diversification
+    ratio: two identical assets at 50/50 gave 0.707 where 1.0 is right. The
+    tail figure was the same statistic measured inside a sample selected on
+    the portfolio's own loss. Both keys now follow the definitions above, so
+    their values change for every caller; the keys are unchanged.
     """
     w = np.asarray(weights, dtype=float)
     returns = returns_df.values
     port_returns = returns @ w
 
-    # Normal times: full sample correlation-based diversification
-    individual_vol = np.sqrt(np.sum(w ** 2 * np.var(returns, axis=0)))
+    # Normal times: full-sample diversification ratio
+    individual_vol = float(np.dot(np.abs(w), np.std(returns, axis=0)))
     portfolio_vol = np.std(port_returns)
     normal_div = float(individual_vol / portfolio_vol) if portfolio_vol > 1e-15 else 1.0
 
-    # Tail: worst alpha percentile
-    threshold = np.percentile(port_returns, alpha * 100)
-    tail_mask = port_returns <= threshold
-    if tail_mask.sum() < 2:
-        tail_div = normal_div
+    # Tail: standalone CVaRs over the portfolio's CVaR
+    port_cvar = _cvar(port_returns, alpha)
+    if port_cvar > 1e-15:
+        # Each position's own CVaR: for a short it is the tail of the asset's gains.
+        position_cvars = [_cvar(w[j] * returns[:, j], alpha) for j in range(returns.shape[1])]
+        tail_div = float(np.sum(position_cvars) / port_cvar)
     else:
-        tail_returns = returns[tail_mask]
-        tail_individual_vol = np.sqrt(np.sum(w ** 2 * np.var(tail_returns, axis=0)))
-        tail_portfolio_vol = np.std(port_returns[tail_mask])
-        tail_div = float(tail_individual_vol / tail_portfolio_vol) if tail_portfolio_vol > 1e-15 else 1.0
+        tail_div = 1.0
 
     ratio = float(tail_div / normal_div) if normal_div > 1e-15 else 1.0
 
@@ -129,7 +184,13 @@ def tail_diversification(returns_df, weights, alpha=0.05):
 
 
 def marginal_tail_risk_contribution(returns_df, weights, alpha=0.05):
-    """Decompose portfolio CVaR into per-asset contributions.
+    """Decompose the portfolio's mean tail return into per-asset contributions.
+
+    The tail is the portfolio's own worst ``alpha`` fraction of periods. Each
+    value is the asset's weight times its mean return over those periods, so
+    the values are component contributions that add up to the portfolio's
+    mean tail return (a negative number for a loss). They are not marginal
+    contributions per unit of weight.
 
     Parameters
     ----------
@@ -143,7 +204,8 @@ def marginal_tail_risk_contribution(returns_df, weights, alpha=0.05):
     Returns
     -------
     dict
-        Mapping of asset names to their marginal CVaR contribution.
+        Mapping of asset names to their component contribution to the
+        portfolio's mean tail return.
     """
     w = np.asarray(weights, dtype=float)
     returns = returns_df.values

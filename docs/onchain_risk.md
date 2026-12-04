@@ -152,7 +152,8 @@ Build a directed dependency network of DeFi protocols. Identifies systemic risk 
 | `root_protocols` | Protocols with no dependencies (foundation layer) |
 | `leaf_protocols` | Protocols nothing else depends on |
 | `critical_protocols` | Protocols ranked by number of dependants |
-| `risk_layers` | Protocols grouped by dependency depth |
+| `risk_layers` | Protocols grouped by dependency depth; members of a cycle share one layer |
+| `cycles` | Dependency cycles, each a sorted list of names (empty if none) |
 
 **Interpretation:**
 

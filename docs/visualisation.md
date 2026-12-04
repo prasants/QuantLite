@@ -100,7 +100,7 @@ Quantile-quantile plots reveal departure from normality in the tails:
 
 ### Return Level Plot
 
-Return levels against return periods on a log scale, with confidence bands:
+Return levels against return periods on a log scale, with a 95% band from the delta method (Coles 2001, section 4.3.3). The band widens with the return period when the shape is positive. When the shape is -0.5 or lower the asymptotic covariance does not apply, so no band is drawn and the chart says so:
 
 ```python
 from quantlite.viz.risk import plot_return_levels
@@ -124,7 +124,7 @@ Sortino, Calmar, and Omega ratios as bullet graphs (Stephen Few's preferred form
 
 ### Drawdown Chart
 
-Underwater chart with maximum drawdown annotation:
+Underwater chart with maximum drawdown annotation. The note gives the depth and the length from peak to trough, which is not the time under water until recovery that the report's drawdown table calls duration:
 
 ```python
 from quantlite.viz.risk import plot_drawdown
@@ -222,7 +222,7 @@ fig, ax = plot_correlation_dynamics(
 
 ### Regime Timeline
 
-Cumulative returns with a colour-coded regime band below:
+The growth of 1 (the axis reads "growth of 1") with a colour-coded regime band below:
 
 ```python
 from quantlite.viz.regimes import plot_regime_timeline
@@ -278,7 +278,7 @@ fig, axes = plot_regime_summary(returns, model.regime_labels)
 
 ### Efficient Frontier
 
-Random portfolio scatter with minimum variance and maximum Sharpe points:
+Random portfolio scatter with the long-only efficient frontier as a line, and the minimum variance and maximum Sharpe points. The maximum Sharpe label is the Sharpe ratio of the marked weights, `(w'mu - rf/freq) / sqrt(w' Sigma w) * sqrt(freq)`. Pass `freq` for data that is not daily:
 
 ```python
 from quantlite.viz.portfolio import plot_efficient_frontier
@@ -344,7 +344,7 @@ from quantlite.viz.portfolio import plot_backtest_summary
 
 ### Risk Contribution
 
-Horizontal bar chart of each asset's marginal risk contribution:
+Horizontal bar chart of each asset's component risk contribution, `w_i (Sigma w)_i / sigma_p`, in volatility per period. The bars sum to the portfolio's volatility. A portfolio with zero volatility raises `ValueError`:
 
 ```python
 from quantlite.viz.portfolio import plot_risk_contribution
@@ -355,7 +355,7 @@ fig, ax = plot_risk_contribution(weights, returns_df)
 
 ### Correlation Network
 
-Network graph with edges for correlations above a threshold, node size proportional to portfolio weight:
+Network graph with edges for correlations at or above a threshold, node area proportional to portfolio weight:
 
 ```python
 from quantlite.viz.portfolio import plot_correlation_network

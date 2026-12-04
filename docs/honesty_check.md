@@ -68,6 +68,17 @@ The same BTC series, had it been the best of twenty ideas tried:
 Nothing about the returns changed. What changed is the honesty of the
 question.
 
+With more than one trial, the whole verdict is judged against that luck
+benchmark. The minimum track record, the years still needed and the
+verdict "supports" all ask whether the Sharpe beats what the best of
+that many no-skill strategies would show, not whether it beats zero;
+the bar is reported as `hurdle_sharpe`. Before 1.13 only the "more
+likely luck" verdict used it: the best of 20 strategies of pure noise
+was told its track record "supports the Sharpe at 95% confidence" 40%
+of the time. It is now told so 0.5% of the time, while one strategy
+with a Sharpe of 2 among twenty is recognised in about two cases in
+three after four years.
+
 ## The trials themselves
 
 If you still have every trial's return series, supply them and the

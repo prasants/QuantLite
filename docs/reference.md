@@ -11,27 +11,37 @@ ql.reference_check()
 ```
 
 ```text
-All 19 published results reproduced, each to within one unit of the last digit the authors printed.
-  check                                        published   QuantLite   difference
-  DSR example: luck threshold SR0                 0.1132    0.113172    -2.80e-05
-  DSR example: N=100, skew -3, kurtosis 10        0.9004    0.900397    -3.17e-06
-  DSR example: N=46                               0.9505    0.950502    +1.71e-06
-  DSR example: N=88, normal returns               0.9505    0.950491    -9.18e-06
-  PSR: monthly SR 0.458, 2 years, normal           0.982    0.981675    -3.25e-04
-  PSR: 2 years, skew -2.448, kurtosis 10.164       0.913    0.913361    +3.61e-04
-  PSR: 3 years, same moments                       0.953    0.953505    +5.05e-04
-  MinTRL years, SR 2 vs 1, daily                    2.73     2.73098    +9.84e-04
-  MinTRL years, weekly                              2.83     2.82883    -1.17e-03
-  MinTRL years, monthly                             3.24      3.2398    -1.99e-04
-  MinTRL years, monthly hedge fund index            4.99     4.99126    +1.26e-03
-  E[max of 2 normals] = 1/sqrt(pi)               0.56419     0.56419    -1.11e-16
-  E[max of 3 normals] = 3/(2 sqrt(pi))          0.846284    0.846284    -2.22e-16
-  Normal 99% VaR, in standard deviations         2.32635     2.32635    -1.26e-07
-  Normal 99% expected shortfall                  2.66521     2.66521    +2.20e-07
-  Normal 97.5% expected shortfall                 2.3378      2.3378    -2.08e-07
-  Kelly fraction, even-money bet, p = 0.6            0.2         0.2    +3.31e-09
-  Kelly growth per bet at f*                   0.0201355   0.0201355    +6.59e-17
-  Parkinson vol, ln(H/L) = 0.02                0.0120112   0.0120112    -2.08e-17
+All 29 published results reproduced, each to within one unit of the last digit the authors printed.
+  check                                                      published   QuantLite   difference
+  DSR example: luck threshold SR0                               0.1132    0.113172    -2.80e-05
+  DSR example: N=100, skew -3, kurtosis 10                      0.9004    0.900397    -3.17e-06
+  DSR example: N=46                                             0.9505    0.950502    +1.71e-06
+  DSR example: N=88, normal returns                             0.9505    0.950491    -9.18e-06
+  PSR: monthly SR 0.458, 2 years, normal                         0.982    0.981675    -3.25e-04
+  PSR: 2 years, skew -2.448, kurtosis 10.164                     0.913    0.913361    +3.61e-04
+  PSR: 3 years, same moments                                     0.953    0.953505    +5.05e-04
+  MinTRL years, SR 2 vs 1, daily                                  2.73     2.73098    +9.84e-04
+  MinTRL years, weekly                                            2.83     2.82883    -1.17e-03
+  MinTRL years, monthly                                           3.24      3.2398    -1.99e-04
+  MinTRL years, monthly hedge fund index                          4.99     4.99126    +1.26e-03
+  E[max of 2 normals] = 1/sqrt(pi)                             0.56419     0.56419    -1.11e-16
+  E[max of 3 normals] = 3/(2 sqrt(pi))                        0.846284    0.846284    -2.22e-16
+  Normal 99% VaR, in standard deviations                       2.32635     2.32635    -1.26e-07
+  Normal 99% expected shortfall                                2.66521     2.66521    +2.20e-07
+  Normal 97.5% expected shortfall                               2.3378      2.3378    -2.08e-07
+  Kelly fraction, even-money bet, p = 0.6                          0.2         0.2    +3.31e-09
+  Kelly growth per bet at f*                                 0.0201355   0.0201355    +6.59e-17
+  Parkinson vol, ln(H/L) = 0.02                              0.0120112   0.0120112    -2.08e-17
+  Sharpe ratio of +2%, -1%, +2%, -1%                          0.288675    0.288675    -1.11e-16
+  Sortino ratio of the same returns                           0.707107    0.707107    +0.00e+00
+  Kelly fraction, coin paying +20% or -10%                         2.5         2.5    +0.00e+00
+  Drawdown of -10% then +5%                                        0.1         0.1    -2.78e-17
+  Black-Scholes call: S 42, K 40, r 10%, vol 20%, 6 months        4.76     4.75942    -5.78e-04
+  Black-Scholes put, same inputs                                  0.81    0.808599    -1.40e-03
+  Yield of a 10-year 5% bond priced at par                        0.05        0.05    +1.01e-08
+  Effective number of bets, 4 equal uncorrelated bets                4           4    +0.00e+00
+  Gumbel copula upper tail dependence, theta = 2              0.585786    0.585786    +0.00e+00
+  Eigenvector centrality of the hub of a 5-node star          0.333333    0.333333    +0.00e+00
 ```
 
 From a shell, `python -m quantlite.reference` prints the same table and
@@ -77,10 +87,34 @@ none is large enough to change a single printed digit by more than one.
 - **Parkinson (1980).** Range-based volatility: a bar whose high is
   e^0.02 times its low implies a per-period volatility of
   0.02 / (2 sqrt(ln 2)).
+- **Sharpe (1994) and Sortino and Price (1994).** Four returns of +2%,
+  -1%, +2%, -1% have a mean of 0.5%, a standard deviation of 1.732% and
+  a downside deviation (below zero, over all four periods) of 0.707%:
+  a Sharpe ratio of 1/sqrt(12) and a Sortino ratio of 1/sqrt(2) per
+  period.
+- **Thorp (2006).** A coin paying +20% or -10% has a growth-optimal
+  fraction of (pa - qb) / (ab) = 2.5.
+- **Drawdown.** A 10% loss in the first period is a 10% drawdown,
+  measured from the starting value, whatever comes next.
+- **Hull, "Options, Futures, and Other Derivatives".** The
+  Black-Scholes-Merton example: a stock at 42, a strike of 40, a rate
+  of 10%, volatility of 20% and six months to expiry give a call of
+  4.76 and a put of 0.81.
+- **Bonds.** A bond priced at par yields its coupon.
+- **Meucci (2009), "Managing Diversification".** Four equal,
+  uncorrelated bets are four effective bets.
+- **Nelsen (2006), "An Introduction to Copulas".** A Gumbel copula with
+  theta = 2 has upper tail dependence 2 - 2^(1/2).
+- **Networks.** In a star of five nodes the hub holds a third of the
+  eigenvector centrality and each leaf a sixth.
 
-Beyond this page, the test suite checks the GARCH engine against the
-independent `arch` package: on 5,000 simulated observations the two
-agree on every parameter to within 0.0004.
+Beyond this page, the test suite checks every public function and
+class against its definition (a closed form, a published number, an
+identity, a hand computation or a simulation whose answer is known),
+and a ledger test fails if one is added without a check. It also checks
+the GARCH engine against the independent `arch` package: on 5,000
+simulated observations the two agree on every parameter to within
+0.0004.
 
 ## What the first run found
 

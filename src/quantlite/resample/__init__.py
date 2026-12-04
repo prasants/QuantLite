@@ -52,7 +52,14 @@ def block_bootstrap(
     -------
     numpy.ndarray
         Array of shape (n_samples, len(returns)).
+
+    Raises
+    ------
+    ValueError
+        If ``block_size`` is below 1 or exceeds the length of ``returns``.
     """
+    if block_size < 1:
+        raise ValueError(f"block_size must be at least 1, got {block_size!r}.")
     ret = np.asarray(returns, dtype=float)
     n = len(ret)
     rng = np.random.RandomState(seed)

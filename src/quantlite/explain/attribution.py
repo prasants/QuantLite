@@ -134,6 +134,16 @@ def marginal_risk_contribution(
 
     Returns:
         Dictionary mapping asset names to marginal CVaR contributions.
+
+    Notes:
+        The other weights are left as they are, so the perturbed weights sum
+        to one plus ``delta``: the result is the change in CVaR from adding
+        ``delta`` of exposure to the asset, not a reallocation.
+
+        Before QuantLite 1.13 the perturbed weights were rescaled to sum to
+        one, which measures a reallocation and can flip the sign: for a
+        three-asset example the third asset returned -7.9e-5 where the
+        change in CVaR from adding 1 percentage point to it is +8.7e-5.
     """
     names = list(returns_df.columns)
     ret = returns_df.values
@@ -145,7 +155,6 @@ def marginal_risk_contribution(
     for i, name in enumerate(names):
         w_pert = w.copy()
         w_pert[i] += delta
-        w_pert = w_pert / w_pert.sum()
         new_cvar = _portfolio_cvar(ret, w_pert, alpha)
         marginals[name] = new_cvar - base_cvar
 
@@ -161,7 +170,19 @@ def factor_attribution(
     """Attribute portfolio risk to systematic factors and idiosyncratic residual.
 
     If ``factor_returns`` is not provided, synthetic market, size, value,
-    and momentum factors are constructed from the asset returns.
+    and momentum factors are constructed from the asset returns. These
+    default factors are an in-sample description: the assets are sorted on
+    full-sample volatility, full-sample mean return and the mean return of
+    the last 60 periods, so they use the whole sample, including periods
+    after the one being described. They suit describing the history you
+    hold, not forecasting.
+
+    The variance of the portfolio is split by Euler allocation. With
+    betas ``b`` from the regression of portfolio returns on the factors and
+    factor covariance ``S``, factor ``i`` contributes ``b_i * (S b)_i``,
+    which includes the covariance between factors. The idiosyncratic part
+    is the variance of the regression residual. The parts add to the
+    portfolio variance without rescaling.
 
     Args:
         returns_df: DataFrame of asset returns.
@@ -170,7 +191,15 @@ def factor_attribution(
         alpha: CVaR confidence level.
 
     Returns:
-        Tuple of (factor_contributions dict, idiosyncratic_risk float).
+        Tuple of (factor_contributions dict, idiosyncratic_risk float),
+        both as variances.
+
+    Notes:
+        Before QuantLite 1.13 each factor was credited ``beta_i**2 *
+        var(f_i)``, which ignores the covariance between factors, and the
+        parts were then rescaled to the total. With two factors correlated
+        at 0.6 the first factor was credited 1.35e-4 where its Euler share
+        is 1.48e-4.
     """
     names = list(returns_df.columns)
     ret = returns_df.values
@@ -215,31 +244,17 @@ def factor_attribution(
         port_ret = port_ret[:min_len]
 
     X_with_const = np.column_stack([np.ones(len(X)), X])
-    try:
-        betas, _, _, _ = np.linalg.lstsq(X_with_const, port_ret, rcond=None)
-    except np.linalg.LinAlgError:
-        betas = np.zeros(X_with_const.shape[1])
+    betas = np.linalg.lstsq(X_with_const, port_ret, rcond=None)[0]
 
     factor_betas = betas[1:]
     residuals = port_ret - X_with_const @ betas
 
-    # Factor risk contributions via variance decomposition
-    total_var = np.var(port_ret)
+    # Euler allocation of the variance of the factor part: b_i * (S b)_i.
     factor_names = list(factor_returns.columns)
-    contributions = {}
-
-    for i, fname in enumerate(factor_names):
-        factor_var_contrib = factor_betas[i] ** 2 * np.var(X[:, i])
-        contributions[fname] = float(factor_var_contrib)
-
+    factor_cov = np.atleast_2d(np.cov(X, rowvar=False, ddof=0))
+    euler = factor_betas * (factor_cov @ factor_betas)
+    contributions = {fname: float(euler[i]) for i, fname in enumerate(factor_names)}
     idio = float(np.var(residuals))
-
-    # Normalise to sum to total variance
-    raw_sum = sum(contributions.values()) + idio
-    if raw_sum > 0:
-        scale = total_var / raw_sum
-        contributions = {k: v * scale for k, v in contributions.items()}
-        idio *= scale
 
     return contributions, idio
 
@@ -289,6 +304,8 @@ def compute_risk_attribution(
     alpha: float = 0.05,
     factor_returns: pd.DataFrame | None = None,
     regime_labels: np.ndarray | None = None,
+    *,
+    delta: float = 0.01,
 ) -> RiskAttribution:
     """Compute comprehensive risk attribution for a portfolio.
 
@@ -302,6 +319,9 @@ def compute_risk_attribution(
         alpha: VaR/CVaR confidence level (default 0.05 = 95%).
         factor_returns: Optional factor return series for attribution.
         regime_labels: Optional array of regime labels for conditional analysis.
+        delta: Size of the weight increase used for the marginal VaR and
+            marginal CVaR (default 0.01, one percentage point). The other
+            weights are left unchanged.
 
     Returns:
         ``RiskAttribution`` dataclass with all decompositions.
@@ -334,12 +354,11 @@ def compute_risk_attribution(
     component_cvar = {n: float(comp_cvar[i]) for i, n in enumerate(names)}
 
     # Marginal risk
-    marg = marginal_risk_contribution(returns_df, weights, alpha)
+    marg = marginal_risk_contribution(returns_df, weights, alpha, delta)
     marg_var = {}
     for i, name in enumerate(names):
         w_pert = w.copy()
-        w_pert[i] += 0.01
-        w_pert = w_pert / w_pert.sum()
+        w_pert[i] += delta
         marg_var[name] = _portfolio_var(ret, w_pert, alpha) - total_var
 
     # Factor attribution

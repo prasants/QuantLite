@@ -1,168 +1,153 @@
 # Quickstart: 10-Minute Tour
 
-This walkthrough hits the key modules in QuantLite. By the end, you will have generated synthetic data, measured tail risk, detected regimes, built a portfolio, and backtested it honestly.
+This walkthrough covers the main modules in QuantLite. By the end you will have generated market data with jumps, measured its tail risk, found its regimes, built a portfolio, backtested it with costs, and asked how far to trust the result. Every block runs as written, in order.
 
-## 1. Generate Realistic Market Data
+## 1. Generate Market Data With Fat Tails
 
-QuantLite includes stochastic process generators with fat-tailed dynamics:
+QuantLite includes stochastic process generators that produce jumps and correlated assets:
 
 ```python
-import quantlite as ql
 import numpy as np
+import pandas as pd
+import quantlite as ql
 
-# Jump-diffusion process (realistic equity returns)
+# A jump-diffusion price path: five years of daily prices, three jumps a year
 prices = ql.merton_jump_diffusion(
-    s0=100, mu=0.08, sigma=0.20,
-    lam=5, jump_mean=-0.02, jump_std=0.04,
-    T=5.0, n_steps=1260, seed=42,
+    S0=100, mu=0.08, sigma=0.20,
+    lamb=3, jump_mean=-0.02, jump_std=0.04,
+    steps=1260, rng_seed=42,
 )
+returns = np.diff(prices) / prices[:-1]
 
-# Correlated multi-asset GBM
+# Three correlated assets from annual volatilities and a correlation matrix
+vols = np.array([0.20, 0.08, 0.15])
+corr = np.array([[1.0, 0.2, 0.1],
+                 [0.2, 1.0, 0.1],
+                 [0.1, 0.1, 1.0]])
 multi_prices = ql.correlated_gbm(
-    s0=[100, 50, 30],
-    mu=[0.08, 0.06, 0.04],
-    sigma=[0.20, 0.15, 0.10],
-    corr=[[1.0, 0.6, -0.2],
-          [0.6, 1.0, 0.1],
-          [-0.2, 0.1, 1.0]],
-    T=5.0, n_steps=1260, seed=42,
+    S0_list=[100, 50, 30],
+    mu_list=[0.08, 0.03, 0.05],
+    cov_matrix=np.outer(vols, vols) * corr,
+    steps=1260, rng_seed=42,
 )
+multi_prices.columns = ["Equity", "Bond", "Gold"]
+multi_prices.index = pd.bdate_range("2020-01-01", periods=len(multi_prices))
 ```
 
 ## 2. Measure Tail Risk
 
-Standard risk metrics lie about tail risk. QuantLite uses extreme value theory by default:
+A normal distribution understates the losses in the tail. Compare the historical figures with a tail fitted by extreme value theory:
 
 ```python
-from quantlite.risk import var, cvar, tail_index
+from quantlite.risk.evt import hill_estimator
+from quantlite.risk.metrics import cvar, value_at_risk
 
-returns = np.diff(np.log(prices))
+var_95 = value_at_risk(returns, alpha=0.05)                  # historical
+var_99 = value_at_risk(returns, alpha=0.01, method="evt")    # peaks over threshold
+cvar_99 = cvar(returns, alpha=0.01)                          # mean loss beyond the 1% VaR
 
-# Value at Risk (95th and 99th percentile)
-var_95 = var(returns, level=0.95)
-var_99 = var(returns, level=0.99)
-
-# Conditional VaR (Expected Shortfall)
-cvar_99 = cvar(returns, level=0.99)
-
-# Tail index (lower = fatter tails; equity markets typically 2-4)
-alpha = tail_index(returns)
-print(f"Tail index: {alpha:.2f}")
+tail = hill_estimator(returns)
+print(f"95% VaR {var_95:.2%}, 99% VaR {var_99:.2%}, 99% CVaR {cvar_99:.2%}")
+print(f"Tail index: {tail.tail_index:.2f}")   # lower means a fatter tail; equities are often 2 to 4
 ```
 
 ## 3. Detect Market Regimes
 
-Markets oscillate between calm, volatile, and crisis states. QuantLite detects these with Hidden Markov Models:
+Markets move between calm and turbulent states. A hidden Markov model labels each period:
 
 ```python
-from quantlite.regimes import fit_regime_model, decode_regimes
+from quantlite.regimes.hmm import fit_regime_model, predict_regimes
 
-model = fit_regime_model(returns, n_regimes=3)
-labels = decode_regimes(model, returns)
+model = fit_regime_model(returns, n_regimes=2, rng_seed=0)
+labels = predict_regimes(model, returns)
 
-# Each observation is now labelled 0, 1, or 2
-# Typically: 0 = low vol, 1 = medium vol, 2 = crisis
-print(f"Regime counts: {np.bincount(labels)}")
+# Regime 0 is the state with the lowest mean return
+print(f"Periods in each regime: {np.bincount(labels)}")
+print(f"Daily volatility by regime: {np.sqrt(np.ravel(model.variances)).round(4)}")
 ```
 
-## 4. Fit Fat-Tailed Distributions
+## 4. Fit The Tail
 
-Never assume normality. Fit a Generalised Pareto Distribution to the tails:
+Fit a generalised Pareto distribution to the losses beyond a threshold:
 
 ```python
-from quantlite.distributions import fit_gpd
+from quantlite.risk.evt import fit_gpd
 
-# Fit GPD to the left tail (losses)
-gpd_params = fit_gpd(-returns, threshold_quantile=0.95)
-print(f"Shape (xi): {gpd_params.shape:.3f}")
-print(f"Scale (sigma): {gpd_params.scale:.4f}")
+gpd = fit_gpd(returns)
+print(f"Shape (xi): {gpd.shape:.3f}")
+print(f"Scale (sigma): {gpd.scale:.4f}")
+print(f"{gpd.n_exceedances} of {gpd.n_total} losses lie beyond the threshold")
 ```
 
-A positive shape parameter confirms fat tails. Values above 0.2 indicate very heavy tails.
+A positive shape means a fat tail. Values above 0.2 are very heavy.
 
-## 5. Build and Optimise a Portfolio
+## 5. Build A Portfolio
 
 ```python
-from quantlite.portfolio import optimise_portfolio
+from quantlite.portfolio.optimisation import mean_cvar_weights
 
-import pandas as pd
+ret_df = multi_prices.pct_change().dropna()
 
-# Using the correlated multi-asset data
-ret_df = pd.DataFrame(
-    np.diff(np.log(multi_prices), axis=0),
-    columns=["Equity", "Bond", "Gold"],
-)
-
-weights = optimise_portfolio(
-    ret_df,
-    method="min_cvar",  # Minimise Conditional VaR, not variance
-    target_return=0.06,
-)
-print(f"Optimal weights: {weights}")
+# Minimise the expected loss in the worst 5% of periods, not the variance
+portfolio = mean_cvar_weights(ret_df, alpha=0.05)
+weights = portfolio.weights
+print({name: round(w, 3) for name, w in weights.items()})
 ```
 
-## 6. Backtest Honestly
+## 6. Backtest With Costs
 
-QuantLite's backtesting engine includes realistic transaction costs, slippage, and risk limits:
+The backtesting engine charges fees and slippage on every trade and enforces risk limits:
 
 ```python
 config = ql.BacktestConfig(
     initial_capital=1_000_000,
-    slippage=ql.SlippageModel(bps=5),
+    slippage_model=ql.SlippageModel(kind="fixed", spread_bps=5),
     risk_limits=ql.RiskLimits(
-        max_drawdown=0.15,
-        max_position_pct=0.40,
+        max_drawdown=-0.25,       # stop trading at a 25% drawdown
+        max_position_pct=0.80,    # no position above 80%
     ),
+    rebalance_freq="monthly",
 )
 
-result = ql.run_backtest(
-    returns=ret_df,
-    weights=weights,
-    config=config,
-)
+result = ql.run_backtest(multi_prices, lambda ctx: weights, config)
 
-print(f"Sharpe: {result.sharpe:.2f}")
-print(f"Max drawdown: {result.max_drawdown:.1%}")
-print(f"Final value: £{result.final_value:,.0f}")
+m = result.metrics
+print(f"Sharpe: {m['sharpe_ratio']:.2f}")
+print(f"Max drawdown: {m['max_drawdown']:.1%}")
+print(f"Final value: {m['final_value']:,.0f}")
 ```
 
-## 7. Check for Overfitting
+## 7. Check For Overfitting
 
-Did your backtest just get lucky? The deflated Sharpe ratio tells you:
+Was the backtest lucky? `honesty_check` judges the track record against the best result luck alone would give across the strategies you tried:
 
 ```python
-from quantlite.overfit import deflated_sharpe_ratio
+strategy_returns = result.portfolio_value.pct_change().dropna()
 
-dsr = deflated_sharpe_ratio(
-    observed_sharpe=result.sharpe,
-    n_trials=50,       # How many strategies did you try?
-    n_observations=len(ret_df),
-)
-print(f"Deflated Sharpe p-value: {dsr.p_value:.4f}")
-# p < 0.05 means the Sharpe is likely genuine
+report = ql.honesty_check(strategy_returns, n_trials=50)   # 50 strategies were tried
+print(report.explain())
 ```
 
-## 8. Stream Live Data and Detect Regimes Online
+## 8. Watch For A Change Of Regime
+
+The online detector takes one return at a time and uses only what it has seen. Here it replays the last year of returns; with a live feed the loop body is the same (see [Streaming](streaming.md)):
 
 ```python
-import asyncio
+from quantlite.alerts import AlertManager
+from quantlite.regimes.online import OnlineRegimeDetector
 
-async def live_monitoring():
-    detector = ql.OnlineRegimeDetector(n_regimes=3)
-    detector.fit(returns)  # Pre-train on historical data
+detector = OnlineRegimeDetector(n_regimes=2, rng_seed=0)
+detector.fit(returns[:-252])          # train on the history before the last year
 
-    alerts = ql.AlertManager()
-    alerts.add_rule("BTC-USD", condition="regime_change",
-                    callback=lambda a: print(f"🚨 {a.message}"))
+alerts = AlertManager()
+alerts.add_rule("portfolio", condition="regime_change",
+                callback=lambda alert: print(alert.message), cooldown_s=0)
 
-    stream = ql.stream(["BTC-USD"], exchange="binance")
-    async for tick in stream:
-        result = detector.update(tick.price)
-        alerts.check("BTC-USD", regime=result.regime,
-                     previous_regime=result.regime if not result.regime_changed
-                     else (result.regime + 1) % 3)
-
-asyncio.run(live_monitoring())
+previous = None
+for r in returns[-252:]:
+    update = detector.update(float(r))
+    alerts.check("portfolio", regime=update.regime, previous_regime=previous)
+    previous = update.regime
 ```
 
 ## What Next?

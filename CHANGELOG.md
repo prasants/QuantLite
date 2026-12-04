@@ -4,6 +4,505 @@ All notable changes to QuantLite are documented here.
 
 ---
 
+## v1.13: Every Function Checked
+
+Every public function and class in the library, 357 functions and 116
+classes, is now checked against its definition: a closed form, a
+published number, an identity, a hand computation or a simulation whose
+answer is known. The checks are 1,107 tests, and a ledger test fails if
+anything public is added without one. The checks found 176 places where
+a function contradicted its own documented or published definition. Each
+was reproduced by hand before it was changed, and each fix carries a
+note in the docstring ("Before QuantLite 1.13 ...") with the old number
+and why it was wrong. Two independent reviews of the fixes found 14
+further faults; those are fixed and tested too. `reference_check()` now
+reproduces 29 results, up from 19.
+
+The check left three things open, and this release closes them. The
+Score's monitor raised its early-warning alert on a third of records
+whose performance had not changed, and an issued score failed
+verification after any release: both are fixed, with a methodology
+version QLS-1.1 for the two corrections the frozen QLS-1.0 could not
+take. The benchmark suite showed no difference between VaR models once
+they were compared fairly at 95%; it is rebuilt to compare them at 99%
+and 99.9%, where they differ. And the five crisis specifications, whose
+figures could not all hold together, are measured from real closes.
+
+### Behaviour Changes At A Glance
+
+Numbers that change, and why; details in the sections below.
+
+- **Sharpe, Sortino, Calmar and Kelly** follow their definitions
+  everywhere (see "Six Errors Fixed"). Calmar uses the compound annual
+  return. A Kelly bet that never loses is unbounded in both functions.
+- **`value_at_risk(method="evt")`** is peaks over threshold with a
+  generalised Pareto tail. It was a Student-t fit; that estimate is now
+  `method="student-t"`. Samples with fewer than 10 losses beyond the
+  90th percentile raise.
+- **`fit_gev().shape`** is xi. It held scipy's `c`, which has the
+  opposite sign.
+- **`run_backtest`** lets weights drift between rebalances and charges
+  for the trades back to target, starts its drawdown at the initial
+  capital, and puts the opening costs in the first period's return.
+  `SlippageModel(kind="volume_impact")` needs `daily_volume`.
+- **`rebalance_calendar`, `rebalance_threshold`, `rebalance_tactical`**
+  default to `lag=1`: weights chosen at one close earn from the next
+  period. `lag=0` gives the old timing.
+- **`rolling_kelly` and `kelly_with_drawdown_control`** hold nothing
+  until `window` past returns exist.
+- **`effective_number_of_bets`** is Meucci's and uses the weights;
+  **`tail_diversification`** is the diversification ratio and its CVaR
+  counterpart.
+- **`PortfolioWeights.sharpe`** from every optimiser is the Sharpe ratio
+  of the portfolio's period returns. Weights are unchanged.
+- **`fit_regime_model`, `predict_regimes`, `OnlineRegimeDetector`** agree
+  on the order of the states (regime 0 has the lowest mean), and the
+  fitted variances no longer carry an absolute prior.
+- **`detect_changepoints`**: the CUSUM is rewritten, and its default
+  `penalty` is 11 (it was 5); the Bayesian default is 250 (it was 5).
+- **`regime_aware_var`** returns the quantile of the regime mixture.
+  `method="average"` gives the old weighted average of regime VaRs.
+- **`regime_aware_weights`** uses the real HRP and the long-only minimum
+  variance.
+- **`factor_cvar_decomposition`, `tail_factor_beta`, the risk and factor
+  attributions, `cap_weights`, `stress_correlations`**: see "Factors
+  And Attribution".
+- **`causal_network`** judges its tests together, by Holm's rule.
+  `correction="none"` gives the old behaviour.
+- **`GumbelCopula.log_likelihood`, `FrankCopula.fit`,
+  `StudentTCopula.fit`, `select_best_copula`, `eigenvector_centrality`,
+  `community_detection`**: see "Volatility, Dependence And Networks".
+- **EGARCH with normal innovations**: variance targeting targets the
+  variance, so fitted parameters, the long-run volatility and forecasts
+  change.
+- **`standardise_dataframe`** returns a UTC index for every input and
+  keeps the local date of daily data; it no longer changes the frame it
+  is given.
+- **Simulation**: `evt_tail_simulation`, `parametric_tail_simulation`,
+  `historical_bootstrap_evt` and `shock_propagation` (see "Simulation
+  And Scenarios").
+- **Calls that now raise** where they used to return something quietly:
+  an unknown option, mode, method, barrier type, frequency or weighting;
+  an unreachable target return; a Black-Litterman view on an unknown
+  asset; series of unequal length; an infeasible weight cap; an unknown
+  keyword to a data source.
+- **The Score** has a new methodology version, QLS-1.1, which is the
+  default: the drawdown counts a loss in the first period, and the
+  start-date flag needs the opening stretch to beat the rest by more
+  than chance. QLS-1.0 is unchanged and stays computable, and scores
+  issued under it verify under this and every later release (see "The
+  Score").
+- **`Monitor`** raises its divergence alert only when the fall is beyond
+  sampling error (`divergence_confidence`, 0.95 by default), and refuses
+  returns submitted by the manager. Its default trailing window is at
+  least 30 periods.
+- **`run_comparison`, `run_tail_event_analysis`, `run_benchmarks`**
+  estimate every VaR model on the same sample and report breaches at
+  95%, 99% and 99.9%, pooled over 200 simulations. The tail-event
+  analysis defaults to `alpha=0.001`. Every number they return changes
+  (see "Benchmarks And Crisis Specifications").
+- **`CRISES`** holds figures measured from real closes: 2008 is 38.0%
+  volatility over 355 days with a worst day of -9.03% (it was 55% over
+  250 days and -8.9%).
+
+### The Honesty Check Allows For The Search In Its Verdict
+
+- `honesty_check` with `n_trials` above one judged the track record
+  against the plain benchmark once the deflated Sharpe ratio passed one
+  half. The best of 20 strategies of pure noise was told its track record
+  "supports the Sharpe at 95% confidence" 40% of the time. The minimum
+  track record, the years still needed and the verdict now use the luck
+  benchmark, reported as `hurdle_sharpe`: that false verdict falls to
+  0.5%, and a strategy with a Sharpe of 2 among twenty is still
+  recognised in about two cases in three after four years.
+
+### Six Errors Fixed
+
+Each was measured before it was changed, and each fix is tested against a
+closed form, a published definition or a simulation whose answer is known.
+
+- **Sharpe ratio.** `ql.sharpe_ratio`, `ql.backtest`, `run_backtest` and
+  the regime tearsheet divided a compounded annual return by the
+  volatility. On a series with 80% annual volatility that gave 0.06 where
+  the Sharpe ratio is 0.46, and a tearsheet could print both figures on
+  one page. All of them now report the Sharpe ratio (Sharpe, 1966): mean
+  excess return over its standard deviation, annualised. `honesty_check`,
+  the bootstrap interval, the backtests and the tearsheets agree to the
+  last digit.
+- **Backtest annualised return.** `run_backtest` reported the arithmetic
+  mean compounded over 252 periods, which overstates what the portfolio
+  earned. It now reports the compound annual return.
+- **Sortino ratio.** `sortino_ratio` and `walkforward.sortino_score`
+  averaged squared shortfalls over the losing periods only, which
+  inflates the downside deviation by about 1.4 for a symmetric series.
+  They now use the target downside deviation over every period (Sortino
+  and Price, 1994). The ratio rises by about a third.
+- **Kelly.** `ergodicity.kelly_fraction` stopped its search at a leverage
+  of 3 and returned that edge as the optimum: an asset whose
+  growth-optimal leverage is 19 reported 3. It now searches every
+  leverage at which wealth stays positive. `portfolio.kelly_criterion`
+  on a return series returned mean over variance, 2.22 for a coin whose
+  Kelly fraction is 2.50; it now returns the exact fraction, and
+  `method="continuous"` gives the old number. The win-probability form no
+  longer needs a dummy `returns` argument.
+- **CoVaR.** `covar(method="regression")` fitted ordinary least squares,
+  which gives a conditional mean: -0.82 where the CoVaR is -2.25. It now
+  fits the quantile regression of Adrian and Brunnermeier (2016), checked
+  against an exact linear programme. The docstring of `delta_covar` said
+  a positive value marks contagion; the value is a return and negative,
+  and the text now says so. Too few periods of distress raises, where it
+  used to fall back to the nearest points without saying.
+- **Granger causality.** The lag was chosen by AIC from the regression
+  under test, and on independent noise the test rejected 8% to 10% of the
+  time at the 5% level. It now tests all `max_lag` lags jointly: 4% to 5%
+  false alarms on white noise, autocorrelated and GARCH series, with the
+  same power on a signal three periods back.
+- **Barrier options.** `barrier_option_knock_out` implemented only
+  down-and-out; any other barrier type returned the plain option's price,
+  10.39 for an up-and-out call worth 1.32. Up-and-out is implemented,
+  both types are checked against the Reiner-Rubinstein closed forms with
+  the Broadie-Glasserman-Kou correction for discrete monitoring, and an
+  unknown barrier or option type raises.
+
+### The Score: Alerts, Verification And QLS-1.1
+
+- `Monitor`: the `TRAILING_DIVERGENCE` alert was raised whenever the
+  recent window's Sharpe ratio sat 0.75 below the preceding window's.
+  Two half-years of daily returns each measure a Sharpe ratio with a
+  standard error near 1.4, so on any one observation 36% of records
+  with a constant edge raised it. The fall must now also exceed
+  sampling error at `divergence_confidence` (0.95 by default; the
+  standard error allows for skew, fat tails and autocorrelation), and
+  4.5% do. Over a year of daily observation half of unchanged records
+  raise it at least once, 12 times each on average; under the old rule
+  99% did, 92 times each; at a confidence of 0.99, 15% do. A strategy
+  that goes from a Sharpe of 3 to minus 3 between two half-years is
+  still caught on 91% of observations, from 2 to minus 2 on 62%; a
+  lower confidence warns earlier and more often, and 0.5 gives the old
+  rule. The alert's text states the two Sharpe ratios, the gap, the gap
+  needed and its standard error.
+- `Monitor`: the default trailing window was half a year whatever the
+  cadence, which is 26 weeks or 6 months, too few for the engine to
+  score, so a weekly or monthly monitor never raised the divergence
+  alert and had no trailing score. The default is now at least 30
+  periods, and a `trailing_window` between 1 and 29 raises.
+- `Monitor` refuses a source that is not independent
+  (`MANAGER_SUBMITTED`) when it is built; it used to run and append
+  snapshots that failed the firewall. The `observe` docstring said a
+  first observation returns no alerts; it can carry the divergence
+  alert, and now says so.
+- `verify_artifact` compared the recomputed artifact's content hash with
+  the issued one, and that hash covers the library version, so every
+  artifact failed verification after any release, though its score
+  reproduced to the last digit. It now checks the score, grade,
+  components, flags and supporting metrics, recomputed under the
+  artifact's own methodology version; the Sharpe ratio of an artifact
+  issued before 1.13 is checked against the definition of that time.
+  Five artifacts issued by the published 1.12.0 are in the test suite
+  and verify on every run. An artifact from a methodology this release
+  does not compute raises; one whose recorded parameters cannot produce
+  a score (a bootstrap count of zero) is false.
+- QLS-1.1 (`compute_score(..., methodology=...)`,
+  `SUPPORTED_METHODOLOGIES`). QLS-1.0 is frozen, so its two faults are
+  corrected in a new version, which is now the default, and QLS-1.0
+  stays computable. The maximum drawdown is measured from the record's
+  starting value: a record that opened with a 20% loss reported a
+  drawdown of 0.9% and now reports 20.4%. And `start_date_sensitivity`,
+  which caps a score at 70, was raised on about 8% of records of plain
+  noise; it now also needs the opening 10% to beat the rest by more
+  than chance (Welch's t-test), which brings that to 2% to 3%. The
+  score is the same under both versions unless the record's deepest
+  drawdown begins at its very start (2.5% of three-year records of
+  noise) or it carried that flag.
+- A record with a large Sharpe ratio per period and thin tails (a
+  monthly record that earns its volatility every month) could not be
+  scored: the frozen standard error took the square root of a negative
+  number and raised "math domain error". It now scores, with a skill
+  component of 100. No issued score changes, since none could exist.
+- A metric with no defined value (the Sharpe ratio of a constant record)
+  was written into the artifact as `NaN`, which strict JSON parsers
+  reject. It is now `null`, including for a constant record whose
+  rounding left a spread of 1e-18 and a Sharpe ratio of 9e16.
+- The `DataSource` docstring counted three independent sources and two
+  that are not; the code and the firewall page count four and one
+  (an allocator who holds the record is independent). The docstring now
+  agrees.
+
+### Benchmarks And Crisis Specifications
+
+- The comparison trained its Gaussian VaR on the last 250 days and the
+  other methods on the whole series, and scored all of them on data
+  they had seen. Trained and scored on the same windows, every method
+  showed about 1% breaches at the 5% level, because the test window was
+  the calm part of a series built to be stressed first. The two
+  single-series datasets are now stationary Student-t returns (5 and 3
+  degrees of freedom). Each of 200 simulations estimates every model on
+  2,520 days and counts breaches on the next 2,520, at 95%, 99% and
+  99.9% (`ComparisonResult.coverage`). Breaches as a multiple of the
+  stated rate:
+
+  | | 95% | 99% | 99.9% |
+  |---|---|---|---|
+  | Gaussian | 0.87, 0.69 | 1.49, 1.50 | 5.09, 6.94 |
+  | Historical | 1.01, 1.00 | 1.02, 1.04 | 1.18, 1.46 |
+  | EVT | 1.01, 1.00 | 0.95, 1.01 | 1.08, 1.27 |
+
+  Those are the default run (seed 42). Over 1,000 simulations the 99.9%
+  ratios are 5.3 and 6.8 for the Gaussian model, about 1.35 on both
+  series for the historical and 1.2 on both for the EVT.
+
+- The five crisis specifications each combined a volatility, a kurtosis
+  and a worst day that cannot all hold: 2008 was given 55% volatility,
+  excess kurtosis 5 and a worst day of -8.9%, and a path with that
+  volatility and those tails has a worst day near -17%. Each
+  specification is now measured from the daily closes of one named
+  index over one named window (`CrisisSpec.source`, `start`, `end`),
+  with the three years before it as the pre-crisis sample:
+
+  | | Source | Days | Volatility | Worst day |
+  |---|---|---|---|---|
+  | 2008 | S&P 500 | 355 | 38.0% | -9.03% |
+  | Taper 2013 | EEM | 23 | 24.7% | -4.48% |
+  | COVID 2020 | S&P 500 | 23 | 79.8% | -11.98% |
+  | Crypto 2022 | Bitcoin | 378 | 65.9% | -16.15% |
+  | SVB 2023 | KRE | 40 | 56.2% | -12.31% |
+
+  `examples/measure_crisis_specifications.py` recomputes every figure
+  from the sources. A simulated path has the specification's mean,
+  volatility and worst day exactly, and its skewness and kurtosis
+  approximately; a specification whose worst day cannot hold with its
+  volatility and tails raises.
+- The crisis backtest gave the Gaussian model the last 250 days of a
+  pre-crisis sample built to be calm at the end, and the EVT model all
+  750. Every model is now estimated on the same pre-crisis sample, over
+  200 simulations, at three levels (`CrisisResult.coverage`). At 95%
+  the models are within about 15% of one another in every crisis.
+  Fitted to the same years, the EVT model states a 99.9% loss 1.3 to
+  1.9 times deeper than the Gaussian model, and the coverage study
+  above is what shows the deeper figure is the calibrated one. In three
+  crises of five (2013, 2022, 2023) the worst day stayed inside the EVT
+  99.9% loss; it stayed inside the Gaussian one in 2013 alone. Where
+  the regime changed (2008, 2020) every model fitted to the calm years
+  is breached: the worst day was 4.1 and 4.9 times the Gaussian 99.9%
+  VaR and 3.1 and 2.9 times the EVT one.
+- `run_tail_event_analysis` takes `CrisisSpec` objects of your own in
+  `crises`, beside the library's keys. A specification that cannot be
+  simulated raises naming the field at fault.
+- `run_tail_event_analysis` defaults to `alpha=0.001` (it was 0.05), and
+  an unknown crisis key raises `KeyError` (it was dropped silently).
+  `run_benchmarks` takes `n_trials`; its "VaR Accuracy" summary rows are
+  one per dataset, method and level, as a breach ratio against 1.0.
+- Charts: `plot_var_accuracy` draws the breach ratio against the
+  confidence level for each model; `plot_crisis_var_comparison` sets
+  each crisis's worst day against each model's 99.9% VaR.
+
+### Risk, Instruments And Processes
+
+- **Calmar ratio.** It annualised the arithmetic mean: 0.154 where the
+  compound annual return is 0.109 on 500 daily returns.
+- **VaR by EVT.** `method="evt"` fitted a Student-t. On generalised
+  Pareto losses its 0.1% VaR was -0.115 where the truth is -0.083; peaks
+  over threshold gives -0.076.
+- **GEV shape.** Data with xi = +0.3 reported -0.3.
+- **Yield to maturity.** The search was confined to [0, 1]: a bond
+  yielding -1% returned 3e-61. It now solves over negative yields and on
+  bonds of any length.
+- **Duration** accepts a fractional maturity.
+- **Greeks at expiry.** Every Greek was 0, so an in-the-money call had a
+  delta of 0. Delta is now the limit of the formula: 1, -1 or 0, and 0.5
+  at the money. An unknown option type raises (`"straddle"` was priced
+  as a put).
+- **Monte Carlo.** `run_monte_carlo_sims(mode="gbm")` ignored the data
+  and simulated at a drift of 5% and volatility of 20%. It now estimates
+  both from the data.
+- **Jump processes.** `merton_jump_diffusion` and
+  `kou_double_exponential_jump` take `compensated=True`, which makes `mu`
+  the expected growth; the default is unchanged.
+- **Return levels.** A return period too short for the fit returned a
+  level below the threshold. It now raises and names the shortest period
+  it supports.
+- Also: `fourth_quadrant` kurtosis is the population excess kurtosis;
+  `regime_switching_gbm` and the Kou process validate their inputs;
+  `skin_in_game_score` refuses series of unequal length.
+
+### Backtesting And Overfitting
+
+- **Drift.** The engine held target weights fixed between rebalances,
+  which rebalanced for nothing on every bar. With a 1% fee a 50/50 mix
+  ended at 1041.89 where trading back to target gives 1040.40.
+- **Drawdown and return metrics.** A 5% entry fee showed a drawdown of
+  0.0 against a total return of -5%. Drawdown now starts at the initial
+  capital, the first period's return carries the opening costs, and the
+  annualised return, Sharpe and Calmar compound to the total return.
+- **Volume-impact slippage** charged a 100,000 trade 3.16 million. It is
+  now `trade_value * coeff * sqrt(trade_value / daily_volume)`.
+- **Daily loss limit.** On hourly bars a 7.7% loss in one day never
+  tripped a 5% limit. It measures from the previous day's close.
+- **Annualising.** `BacktestConfig.periods_per_year`: 40 monthly bars
+  reported a volatility of 0.605 where 0.132 is right.
+- **Whole shares.** `fractional_shares=False` was ignored. Positions are
+  now whole shares, sized on what is left after costs.
+- **Wipeout.** A portfolio that reaches zero reports -100% and no longer
+  raises.
+- **`trade_analysis`** charges the closing cost to the position it
+  closes: a round trip that lost 5.20 was reported as a win of 4.85.
+- **`min_backtest_length`** is the minimum track record length against
+  zero: 5.06 where it returned 2.71; infinite for a negative Sharpe.
+- **`walk_forward_validate`** applies one weight per test period.
+- **Legacy backtest** holds an unchanged signal (a constant buy signal
+  traded in and out on alternate bars) and sizes a flip on what the
+  account is worth.
+- Also: `monthly_returns_table` includes the first month;
+  `rolling_metrics` is empty until a full window; `regime_attribution`
+  counts returns; unknown slippage kinds and rebalance frequencies raise.
+
+### Portfolio
+
+- **Rebalancing look-ahead.** The weights function saw the return its
+  weights then earned: a rule that picked each day's best asset earned
+  0.28% a day where acting a day later earns 0.08%.
+- **Calendar rebalancing** rebalances once per calendar period (weeks
+  split across the New Year were rebalanced twice), and a threshold rule
+  with a lag no longer orders twice for one breach.
+- **Rolling Kelly** sized day 0 from returns not yet seen.
+- **Effective number of bets** ignored the weights: 1.65 where Meucci's
+  figure is 1.02.
+- **Tail diversification.** Two identical assets at 50/50 gave 0.707
+  where 1.0 is right.
+- **Optimiser Sharpe.** 0.9063 against 0.8563 for the same weights.
+- **`mean_variance_weights`** raises on a target it cannot reach (a 500%
+  target returned the best single asset, without a word).
+- **`construct_portfolio(method="min_variance")`** returns the long-only
+  optimum, not a clipped unconstrained one.
+- **Walk-forward scores and the Kelly CAGR** take `freq`.
+- Also: Black-Litterman refuses views on unknown assets and views
+  without a confidence; `ensemble_allocate` refuses an unknown weighting.
+
+### Reports And Charts
+
+- **Monthly returns.** Columns were headed by position, so April to
+  August read as January to May, and the first month was dropped.
+- **Frequency.** `tearsheet` and its sections take `freq`: on monthly
+  data the summary printed a volatility of 60% where 13% is right.
+- **Regime section.** Labels were paired with the following period's
+  return.
+- **Efficient frontier.** The frontier line is drawn, and the Max Sharpe
+  label is the ratio of the weights shown (0.685; it printed 0.74).
+- **Return levels.** The band was a constant; it is now the delta-method
+  band, which widens with the return period.
+- **Rolling Sharpe** in `plot_multiple_equity_curves` is annualised.
+- **PDF.** `render_pdf` warns when it writes its placeholder.
+- **Charts from the first pass** (17 cases): regime correlation change,
+  cumulative return, the VaR envelope, drawdown thresholds, and labels
+  that did not match what was drawn.
+- Also: titles and commentary are escaped in HTML reports; the basic
+  charts load without mplfinance, which imports `six` without declaring
+  it (`six` is now a dependency).
+
+### Factors And Attribution
+
+- **Factor CVaR decomposition.** The residual was counted twice: parts
+  summed to -0.0328 against a total of -0.0264. A factor's share of the
+  loss is now positive.
+- **Tail factor beta** was measured where the portfolio, not the factor,
+  was in its tail, which biases it towards zero: a constant beta of 1.0
+  gave 0.42.
+- **Risk attribution** no longer renormalises marginal contributions
+  (one asset's sign flipped), and the factor attribution is an Euler
+  allocation that includes the covariance between factors.
+- **`cap_weights`** summed to 0.9636.
+- **`stress_correlations`** drew fresh Gaussian returns, so a factor of
+  1.0 changed the answer. It now transforms the actual returns.
+- **Benchmarks.** `run_speed_benchmarks` times the same statistic on both
+  sides. The comparison and the crisis backtest are rebuilt: see
+  "Benchmarks And Crisis Specifications".
+- **Alerts.** A crossing rule keeps its state through a cooldown; NaN is
+  ignored; rule names do not repeat.
+- Also: the audit trail quotes the weight it logs and escapes its HTML;
+  narratives use the data's frequency; tail-event analysis no longer
+  depends on the process's hash seed.
+
+### Regimes
+
+- **State order.** `predict_regimes` disagreed with the model's own
+  labels on every observation for five seeds in six, and the online
+  detector agreed with the truth 34% of the time.
+- **Variances.** hmmlearn's absolute prior inflated the calm state's
+  variance by 23%.
+- **CUSUM.** About 25 change points on every 500-point series with no
+  break, and 82 for one shift. The detector is now the two-sided tabular
+  CUSUM on the mean and the spread, each standardised by its own
+  reference window: about 3% of series with no break alarm, normal or
+  fat-tailed, and a shift of one standard deviation is always found.
+- **Bayesian detector.** The default expected a break every 5 periods;
+  83% of series with no break alarmed.
+- **Regime-aware VaR.** -4.94% where the mixture's 5% VaR is -6.41%.
+- **Regime weights.** "HRP" was inverse volatility (0.667/0.333 where
+  HRP gives 0.8/0.2).
+- Also: the online detector refuses NaN and no longer invents an
+  estimate when a fit fails; `regime_filtered_backtest` validates its
+  schedule; regime tables sort numerically.
+
+### Volatility, Dependence And Networks
+
+- **Gumbel copula.** Its log-likelihood was not its density, so
+  `select_best_copula` returned Gumbel for data from every family.
+- **Frank copula.** Above a Kendall tau of 0.92 the fit fell back to
+  independence. It now resolves tau up to 0.99.
+- **Student-t copula.** Rho from Kendall's tau: 0.700 where it gave
+  0.685.
+- **Eigenvector centrality** returned equal scores on bipartite graphs
+  (a star, a path, any tree).
+- **Community detection** split the complete graph K8 into 7 groups.
+- **EGARCH.** With normal innovations the long-run volatility and the
+  forecast are closed forms and agree, and variance targeting matches
+  the sample variance (it implied 3.32% against a sample 3.12%).
+- **Causal network.** On 6 unrelated series about 80% of samples showed
+  an edge; with Holm's rule about 5% do, and a real lead is still found.
+- Also: `hrp_weights(distance="paper")` gives the distance of Lopez de
+  Prado's own code; `cascade_simulation` refuses a node outside the
+  network.
+
+### Data And Core Types
+
+- **The first example.** `ql.fetch([...], source="datasets")` failed
+  after `import quantlite` alone.
+- **Cache.** A hit returns what was stored: the index type, time zone,
+  column types and metadata. A New York index across a change of clocks
+  came back as strings.
+- **Dates.** Daily data keeps its local date; a relative CSV path goes
+  to the local source; `date` objects work as `start` and `end`; local
+  files are never served stale.
+- **Sources** honour `start` and `end` and refuse options they do not
+  know (`start=` on the bundled data returned every row).
+- **Stream.** A ticker with no last price was delivered as a trade at
+  0.0.
+- **`doctor()`** reports the `[all]` extra only when all of it is
+  installed.
+- Also: `ResultDict` hides private keys; a single-string note is one
+  note.
+
+### Simulation And Scenarios
+
+- **`evt_tail_simulation`** fitted its tail to raw values: a 1% quantile
+  of -4.43 where the truth is -2.33.
+- **`parametric_tail_simulation`** takes its tail probabilities from the
+  body it fits.
+- **`shock_propagation`** is the conditional expectation given the
+  shocked assets.
+- **`reverse_stress_test`** takes a horizon, and the crash scenario
+  splits its shock in log space.
+
+### Crypto
+
+- **Funding carry** counted days with funding on either venue once.
+- **Depeg probability** is two-sided and handles a constant series.
+- **Proof of reserves, concentration and reserve risk** handle empty
+  input, unknown asset types and unclaimed balances.
+- **Slippage estimate** reports an order the book cannot fill.
+
+---
+
 ## v1.12: Numbers You Can Check
 
 This release checks QuantLite's numbers against their published

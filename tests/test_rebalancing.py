@@ -41,7 +41,8 @@ class TestCalendarRebalance:
 
     def test_daily_rebalance(self, returns_df: pd.DataFrame) -> None:
         result = rebalance_calendar(returns_df, equal_weights, freq="daily")
-        assert result.n_rebalances == len(returns_df)
+        # the decision at the last close has no later period to earn in
+        assert result.n_rebalances == len(returns_df) - 1
 
     def test_result_shape(self, returns_df: pd.DataFrame) -> None:
         result = rebalance_calendar(returns_df, equal_weights, freq="monthly")

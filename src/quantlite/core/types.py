@@ -43,9 +43,19 @@ class Explainable:
         raise NotImplementedError(f"{type(self).__name__} does not implement summary()")
 
     def explain(self) -> str:
-        """The summary followed by the computation's own caveats."""
+        """The summary followed by the computation's own caveats.
+
+        ``notes`` may be a sequence of strings or one string; a single
+        string is one note.
+
+        Notes:
+            Before QuantLite 1.13 a single-string ``notes`` was split into
+            characters, so ``"Short sample."`` was printed as
+            ``S h o r t   s a m p l e .``.
+        """
         parts = [self.summary()]
-        notes = tuple(getattr(self, "notes", ()) or ())
+        raw_notes = getattr(self, "notes", ()) or ()
+        notes = (raw_notes,) if isinstance(raw_notes, str) else tuple(raw_notes)
         if notes:
             parts.append("Caveats: " + " ".join(notes))
         return "\n".join(parts)
@@ -68,7 +78,11 @@ class Explainable:
                 value = getattr(self, f.name)
                 rows.append((f.name, _format_cell(value)))
         elif isinstance(self, dict):
-            rows = [(str(k), _format_cell(v)) for k, v in self.items() if str(k) != "notes"]
+            rows = [
+                (str(k), _format_cell(v))
+                for k, v in self.items()
+                if str(k) != "notes" and not str(k).startswith("_")
+            ]
         cells = "".join(
             f'<tr><td style="color:#767676;padding:2px 14px 2px 0;white-space:nowrap">{html.escape(k)}</td>'
             f'<td style="text-align:right;padding:2px 0;font-variant-numeric:tabular-nums">{html.escape(v)}</td></tr>'
@@ -96,6 +110,18 @@ class ResultDict(dict, Explainable):  # type: ignore[type-arg]
     :meth:`explain` in plain English, :meth:`to_dict`, and a notebook
     table. Subclasses write the sentences; the fallback lists the
     scalar fields.
+
+    Keys that start with an underscore are hidden from :meth:`summary`
+    and the notebook table, as they are for dataclass results.
+
+    A key whose name is also a ``dict`` method (``values``, ``items``,
+    ``keys``, ``get``, ``update``, ``pop``, ``copy``, and so on) cannot be
+    reached as an attribute, because the method wins and dict behaviour
+    must not break. Use ``result["values"]`` for those keys.
+
+    Notes:
+        Before QuantLite 1.13 a private key such as ``_cache`` appeared as
+        a row in the notebook table and in :meth:`summary`.
     """
 
     def __getattr__(self, name: str) -> Any:
@@ -121,7 +147,9 @@ class ResultDict(dict, Explainable):  # type: ignore[type-arg]
         parts = [
             f"{str(k).replace('_', ' ')} {_format_cell(v)}"
             for k, v in self.items()
-            if isinstance(v, (bool, int, float, str)) and str(k) != "notes"
+            if isinstance(v, (bool, int, float, str))
+            and str(k) != "notes"
+            and not str(k).startswith("_")
         ]
         return f"{type(self).__name__}: " + "; ".join(parts) + "." if parts else type(self).__name__
 

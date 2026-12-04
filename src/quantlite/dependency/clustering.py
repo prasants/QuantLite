@@ -37,9 +37,25 @@ def correlation_distance(corr_matrix: pd.DataFrame | np.ndarray) -> np.ndarray:
     return np.sqrt(0.5 * (1 - corr))
 
 
+def _clustering_distance(corr_matrix: pd.DataFrame | np.ndarray, distance: str) -> np.ndarray:
+    """Return the distance matrix to cluster on for the named convention."""
+    if distance not in ("correlation", "paper"):
+        raise ValueError(
+            f"distance={distance!r} is not known. Use 'correlation' (d = sqrt(0.5 (1 - rho))) "
+            "or 'paper' (Euclidean distance between the columns of d, Lopez de Prado 2016)."
+        )
+    dist = correlation_distance(corr_matrix)
+    if distance == "paper":
+        diff = dist[:, :, None] - dist[:, None, :]
+        dist = np.sqrt(np.sum(diff**2, axis=0))
+    return dist
+
+
 def hierarchical_cluster(
     corr_matrix: pd.DataFrame | np.ndarray,
     method: str = "single",
+    *,
+    distance: str = "correlation",
 ) -> np.ndarray:
     """Perform hierarchical clustering on a correlation matrix.
 
@@ -47,11 +63,19 @@ def hierarchical_cluster(
         corr_matrix: Correlation matrix (square, symmetric).
         method: Linkage method (``"single"``, ``"complete"``,
             ``"average"``, or ``"ward"``).
+        distance: What to cluster on. ``"correlation"`` (default) uses
+            ``d = sqrt(0.5 * (1 - rho))`` directly. ``"paper"`` uses the
+            Euclidean distance between the columns of that matrix, as in
+            Lopez de Prado (2016) and his published code. The two can give
+            different orderings.
 
     Returns:
         Linkage matrix from ``scipy.cluster.hierarchy.linkage``.
+
+    Raises:
+        ValueError: If ``distance`` is not ``"correlation"`` or ``"paper"``.
     """
-    dist = correlation_distance(corr_matrix)
+    dist = _clustering_distance(corr_matrix, distance)
     # Convert distance matrix to condensed form
     n = dist.shape[0]
     condensed = dist[np.triu_indices(n, k=1)]
@@ -142,26 +166,40 @@ def _recursive_bisection(
         weights[idx] *= (1 - alpha)
 
 
-def hrp_weights(returns_df: pd.DataFrame) -> OrderedDict[str, float]:
+def hrp_weights(
+    returns_df: pd.DataFrame,
+    *,
+    distance: str = "correlation",
+) -> OrderedDict[str, float]:
     """Compute Hierarchical Risk Parity portfolio weights.
 
-    Implements the full HRP algorithm from Lopez de Prado (2016):
+    Implements Hierarchical Risk Parity after Lopez de Prado (2016):
     1. Compute correlation and covariance matrices.
-    2. Hierarchically cluster assets by correlation distance.
+    2. Hierarchically cluster assets by correlation distance (single
+       linkage). The paper clusters on the Euclidean distance between the
+       columns of ``d = sqrt(0.5 * (1 - rho))``; the default here clusters on
+       ``d`` itself. Both are in use, and the weights can differ between them
+       (by up to 0.09 on an 8-asset example). Pass ``distance="paper"`` for
+       the paper's version.
     3. Quasi-diagonalise the covariance matrix.
     4. Recursively bisect, allocating weight inversely proportional
        to cluster variance.
 
     Args:
         returns_df: DataFrame of asset returns (assets as columns).
+        distance: ``"correlation"`` (default, ``d`` itself) or ``"paper"``
+            (Euclidean distance between the columns of ``d``).
 
     Returns:
         OrderedDict mapping asset names to weights (sum to 1, all positive).
+
+    Raises:
+        ValueError: If ``distance`` is not ``"correlation"`` or ``"paper"``.
     """
     corr = returns_df.corr()
     cov = returns_df.cov()
 
-    link = hierarchical_cluster(corr, method="single")
+    link = hierarchical_cluster(corr, method="single", distance=distance)
     sorted_order = list(leaves_list(link).astype(int))
 
     weights: dict[int, float] = {}

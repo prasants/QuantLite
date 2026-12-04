@@ -55,21 +55,39 @@ def sharpe_ratio(
     risk_free_rate: float = 0.0,
     freq: int = 252,
 ) -> float:
-    """Compute annualised Sharpe ratio.
+    """Compute the annualised Sharpe ratio.
+
+    The mean excess return per period over the standard deviation of the
+    excess return, scaled by the square root of the periods per year
+    (Sharpe, 1966, 1994). This is the same ratio ``honesty_check``, the
+    bootstrap interval and the probabilistic and deflated Sharpe ratios
+    are built on.
 
     Args:
         returns: Simple periodic returns.
-        risk_free_rate: Annualised risk-free rate.
+        risk_free_rate: Annualised risk-free rate; one ``freq``-th of it is
+            subtracted from each period's return.
         freq: Periods per year.
 
     Returns:
-        Sharpe ratio, or ``nan`` if volatility is zero.
+        Sharpe ratio, or ``nan`` with fewer than two observations or zero
+        volatility.
+
+    Notes:
+        Before QuantLite 1.13 this divided the compounded annual return
+        (:func:`annualised_return`) by the volatility. Compounding loses
+        about half the variance each year, so the old figure fell further
+        below the Sharpe ratio the more volatile the series: 0.06 where
+        the Sharpe ratio is 0.46 on a series with 80% annual volatility.
     """
-    ar = annualised_return(returns, freq=freq)
-    av = annualised_volatility(returns, freq=freq)
-    if av == 0:
+    arr = np.asarray(returns, dtype=float)
+    if len(arr) < 2:
         return float("nan")
-    return (ar - risk_free_rate) / av
+    excess = arr - risk_free_rate / freq
+    sd = float(np.std(excess, ddof=1))
+    if sd == 0:
+        return float("nan")
+    return float(np.mean(excess) / sd * np.sqrt(freq))
 
 
 def max_drawdown(returns: np.ndarray | pd.Series | list[float]) -> float:

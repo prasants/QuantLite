@@ -43,13 +43,42 @@ def value_at_risk(
     Args:
         returns: Simple periodic returns.
         alpha: Significance level (0.05 = 95% VaR).
-        method: One of ``"historical"``, ``"parametric"``, or ``"cornish-fisher"``.
+        method: One of five estimators:
+
+            * ``"historical"``: the empirical ``alpha`` quantile.
+            * ``"parametric"``: ``mean + sd * z``, with the sample mean and
+              the ddof=1 standard deviation.
+            * ``"cornish-fisher"``: the parametric quantile with the
+              Cornish-Fisher adjustment for skewness and excess kurtosis.
+            * ``"evt"``: the peaks-over-threshold estimate. A Generalised
+              Pareto Distribution is fitted to the losses above the 90th
+              percentile of losses, and VaR is
+              ``u + (sigma / xi) * ((n / N_u * alpha) ** -xi - 1)``
+              (McNeil, Frey and Embrechts, 2005), with the ``xi -> 0``
+              limit ``u - sigma * ln(n / N_u * alpha)``. It always uses
+              this estimator, whatever the data.
+            * ``"student-t"``: the ``alpha`` quantile of a Student-t
+              distribution fitted to the whole sample by maximum
+              likelihood.
 
     Returns:
         VaR as a negative float (loss).
 
     Raises:
-        ValueError: On unknown method or insufficient data.
+        ValueError: On unknown method or insufficient data. For ``"evt"``,
+            also when fewer than 10 losses exceed the threshold, or when
+            ``alpha`` is too large for the threshold (the quantile lies in
+            the body of the distribution, below the threshold). For
+            ``"student-t"``, also when the fit fails.
+
+    Notes:
+        Before QuantLite 1.13 ``method="evt"`` fitted a Student-t
+        distribution and used a peaks-over-threshold estimate only when
+        that fit failed, so the method changed with the data and was
+        usually not extreme value theory. For 5,000 draws from a
+        Generalised Pareto loss with xi = 0.05 the 0.1% VaR was -0.115
+        against -0.074 from peaks over threshold (the true value is
+        -0.0825). The Student-t estimate is now ``method="student-t"``.
     """
     arr = _to_array(returns)
     if len(arr) < 2:
@@ -73,9 +102,24 @@ def value_at_risk(
     if method == "evt":
         return _evt_gpd_var(arr, alpha)
 
+    if method == "student-t":
+        return _student_t_var(arr, alpha)
+
     raise ValueError(
-        f"Unknown method: {method}. Use 'historical', 'parametric', 'cornish-fisher', or 'evt'."
+        f"Unknown method: {method}. Use 'historical', 'parametric', 'cornish-fisher', "
+        "'evt', or 'student-t'."
     )
+
+
+def _student_t_var(returns: np.ndarray, alpha: float) -> float:
+    """VaR from a Student-t distribution fitted to the whole sample by maximum likelihood."""
+    df, loc, scale = stats.t.fit(returns)
+    if not (np.isfinite(df) and np.isfinite(loc) and np.isfinite(scale) and scale > 0):
+        raise ValueError(
+            f"The Student-t fit failed (df={df}, loc={loc}, scale={scale}). "
+            "Use method='historical' or method='evt' for this sample."
+        )
+    return float(stats.t.ppf(alpha, df, loc=loc, scale=scale))
 
 
 def _evt_gpd_var(
@@ -83,42 +127,54 @@ def _evt_gpd_var(
     alpha: float = 0.05,
     threshold_quantile: float = 0.10,
 ) -> float:
-    """EVT VaR using Student-t fitting with GPD fallback.
+    """Peaks-over-threshold VaR from a Generalised Pareto fit to the tail.
 
-    Fits a Student-t distribution to capture heavy tails, which
-    produces wider (more conservative) VaR than a Gaussian assumption
-    when excess kurtosis is present. Falls back to GPD Peaks Over
-    Threshold if the t-fit fails.
+    The threshold ``u`` is the ``1 - threshold_quantile`` percentile of the
+    losses. A GPD is fitted to the excesses over ``u`` and VaR is
+    ``u + (sigma / xi) * ((n / N_u * alpha) ** -xi - 1)`` (McNeil, Frey and
+    Embrechts, 2005), with the limit ``u - sigma * ln(n / N_u * alpha)``
+    for ``xi`` near zero.
 
     Args:
         returns: Return series.
         alpha: Significance level.
-        threshold_quantile: Quantile of losses used as the GPD threshold
-            (used only in fallback).
+        threshold_quantile: Fraction of the losses that lie above the
+            threshold (0.10 puts the threshold at the 90th percentile).
 
     Returns:
         VaR estimate (negative float).
-    """
-    # Primary: fit Student-t distribution (captures heavy tails)
-    try:
-        df, loc, scale = stats.t.fit(returns)
-        if df > 2 and scale > 0:
-            return float(stats.t.ppf(alpha, df, loc=loc, scale=scale))
-    except Exception:
-        pass
 
-    # Fallback: GPD Peaks Over Threshold
+    Raises:
+        ValueError: If fewer than 10 losses exceed the threshold, or if
+            ``alpha`` is at least ``N_u / n``, which puts the quantile at or
+            below the threshold, where the GPD does not apply.
+    """
     losses = -returns
     threshold = float(np.percentile(losses, (1 - threshold_quantile) * 100))
     exceedances = losses[losses > threshold] - threshold
-
-    if len(exceedances) < 10:
-        return float(np.percentile(returns, alpha * 100))
-
-    shape, _, gpd_scale = stats.genpareto.fit(exceedances, floc=0)
     n = len(losses)
     n_exceed = len(exceedances)
-    var_loss = threshold + (gpd_scale / shape) * ((n / n_exceed * alpha) ** (-shape) - 1)
+
+    if n_exceed < 10:
+        raise ValueError(
+            f"Only {n_exceed} losses exceed the threshold ({n} observations); the "
+            "peaks-over-threshold estimate needs at least 10. Supply more data, or use "
+            "method='historical' or method='student-t'."
+        )
+    ratio = n / n_exceed * alpha
+    if ratio >= 1.0:
+        raise ValueError(
+            f"alpha={alpha} is too large for the peaks-over-threshold estimate: the "
+            f"quantile lies in the body of the distribution, below the threshold (only "
+            f"{n_exceed / n:.1%} of losses exceed it). Use alpha below {n_exceed / n:.3f}, "
+            "or method='historical'."
+        )
+
+    shape, _, gpd_scale = stats.genpareto.fit(exceedances, floc=0)
+    if abs(shape) < 1e-10:
+        var_loss = threshold - gpd_scale * np.log(ratio)
+    else:
+        var_loss = threshold + (gpd_scale / shape) * (ratio ** (-shape) - 1)
     return float(-var_loss)
 
 
@@ -128,7 +184,10 @@ def cvar(
 ) -> float:
     """Compute Conditional VaR (Expected Shortfall).
 
-    The average loss in the worst ``alpha`` fraction of outcomes.
+    The average loss in the worst ``alpha`` fraction of outcomes. It
+    averages every observation at or below the interpolated historical
+    VaR (``np.percentile`` at ``alpha``), so with ties at the VaR the
+    count can exceed ``alpha * n``.
 
     Args:
         returns: Simple periodic returns.
@@ -152,35 +211,54 @@ def sortino_ratio(
     risk_free_rate: float = 0.0,
     freq: int = 252,
 ) -> float:
-    """Compute the annualised Sortino ratio (downside deviation only).
+    """Compute the annualised Sortino ratio.
+
+    The mean excess return over the target downside deviation (Sortino
+    and van der Meer, 1991; Sortino and Price, 1994), with the risk-free
+    rate as the target. The downside deviation is the root of the mean
+    squared shortfall below the target taken over every observation:
+    periods at or above the target count as zero shortfall, they are not
+    left out.
 
     Args:
         returns: Simple periodic returns.
-        risk_free_rate: Annualised risk-free rate.
+        risk_free_rate: Annualised risk-free rate; also the target.
         freq: Periods per year.
 
     Returns:
-        Sortino ratio, or ``nan`` if downside deviation is zero.
+        Sortino ratio; ``inf`` if no period falls below the target and
+        the mean excess return is positive; ``nan`` with no observations.
+
+    Notes:
+        Before QuantLite 1.13 the squared shortfalls were averaged over
+        the losing periods only, which inflates the downside deviation by
+        the root of (all periods / losing periods), about 1.4 for a
+        symmetric series, and the numerator compounded the mean return.
+        The ratio came out about a quarter below this definition.
     """
     arr = _to_array(returns)
     if len(arr) == 0:
         return float("nan")
-
     excess = arr - risk_free_rate / freq
-    downside = excess[excess < 0]
-    if len(downside) == 0:
-        return float("inf")
-
-    downside_dev = float(np.sqrt(np.mean(downside**2)) * np.sqrt(freq))
-    ann_return = float((1 + np.mean(arr)) ** freq - 1)
-    return (ann_return - risk_free_rate) / downside_dev
+    shortfall = np.minimum(excess, 0.0)
+    downside_dev = float(np.sqrt(np.mean(shortfall**2)))
+    mean_excess = float(np.mean(excess))
+    if downside_dev == 0:
+        if mean_excess == 0:
+            return float("nan")
+        return float("inf") if mean_excess > 0 else float("-inf")
+    return mean_excess / downside_dev * float(np.sqrt(freq))
 
 
 def calmar_ratio(
     returns: np.ndarray | pd.Series | list[float],
     freq: int = 252,
 ) -> float:
-    """Compute the Calmar ratio (annualised return / max drawdown).
+    """Compute the Calmar ratio (compound annual return / maximum drawdown).
+
+    The annual return is the compound growth rate,
+    ``prod(1 + r) ** (freq / n) - 1`` (Young, 1991), taken over the
+    absolute maximum drawdown of the same series.
 
     Args:
         returns: Simple periodic returns.
@@ -188,12 +266,20 @@ def calmar_ratio(
 
     Returns:
         Calmar ratio. Returns ``inf`` if no drawdown occurred.
+
+    Notes:
+        Before QuantLite 1.13 the annual return was
+        ``(1 + mean(r)) ** freq - 1``, which ignores volatility drag. On
+        500 daily returns with mean 0.05% and standard deviation 1% it gave
+        0.154 where the compound annual return is 0.109, so the Calmar
+        ratio was overstated by about 40%.
     """
     arr = _to_array(returns)
     if len(arr) == 0:
         return float("nan")
 
-    ann_return = float((1 + np.mean(arr)) ** freq - 1)
+    growth = float(np.prod(1 + arr))
+    ann_return = growth ** (freq / len(arr)) - 1 if growth > 0 else -1.0
     dd_info = max_drawdown_duration(arr)
     if dd_info.max_drawdown == 0:
         return float("inf")
@@ -240,6 +326,11 @@ def return_moments(
     returns: np.ndarray | pd.Series | list[float],
 ) -> ReturnMoments:
     """Compute descriptive statistics of a return series.
+
+    Volatility uses ``ddof=1`` (the sample standard deviation). Skewness
+    and kurtosis are population moments (``scipy.stats`` defaults, no bias
+    correction), and kurtosis is excess kurtosis, so a normal sample is
+    near 0.
 
     Args:
         returns: Simple periodic returns.

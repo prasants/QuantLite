@@ -178,7 +178,7 @@ def _fat_tail_number(
             return float(np.percentile(arr, alpha * 100)), "historical", notes
         notes.append(
             f"Only {tail_obs} observations lie in the {alpha:.0%} tail, too few for a "
-            "historical quantile; the VaR is an extreme-value (Student-t) estimate."
+            "historical quantile; the VaR is an extreme-value (peaks-over-threshold) estimate."
         )
         return _evt_gpd_var(arr, alpha), "evt", notes
 
@@ -258,7 +258,7 @@ def versus_gaussian(
     with_ci : bool
         Attach a block-bootstrap confidence interval to the data's
         number. Slow for ``var`` on small samples, where each resample
-        refits a Student-t.
+        refits a Generalised Pareto Distribution.
     confidence, n_bootstrap, seed
         Bootstrap settings, used only when ``with_ci`` is True.
     dropna : bool
@@ -276,7 +276,10 @@ def versus_gaussian(
         On an unknown metric, an alpha outside (0, 0.5), fewer than 30
         observations, NaN without ``dropna``, non-finite values,
         constant returns, or a ``worst_loss`` horizon longer than the
-        sample.
+        sample. For ``var`` with fewer than 10 observations in the tail,
+        also when fewer than 10 losses exceed the 90th percentile of
+        losses (a sample of about 100 or more is needed), because the
+        peaks-over-threshold estimate cannot be fitted.
     """
     if metric not in _METRICS:
         raise ValueError(f"metric must be one of {_METRICS}, got {metric!r}")

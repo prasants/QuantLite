@@ -32,7 +32,7 @@ ql.ruin_check(returns, leverage=3).explain()       # what leverage does to the p
 ql.replay_all(prices, weights, prices=True).explain()  # every historical crisis your data covers, replayed
 ```
 
-And one to check the library itself: `ql.reference_check()` reproduces 19 published results, from the deflated Sharpe ratio to the Kelly fraction, and shows any difference.
+And one to check the library itself: `ql.reference_check()` reproduces 29 published results, from the deflated Sharpe ratio to the Kelly fraction, and shows any difference.
 
 ---
 
@@ -60,7 +60,7 @@ payload = result.artifact.to_json()        # publish or store this
 assert verify_artifact(payload, returns)   # anyone can reproduce it bit for bit
 ```
 
-Every score ships as a portable artifact with a SHA-256 content hash. Same returns, same parameters, same library version: same score, bit for bit. The methodology (QLS-1.0) is open and frozen per version; see [the specification](docs/score.md).
+Every score ships as a portable artifact with a SHA-256 content hash. Same returns, same parameters, same methodology version: same score, bit for bit, in every library version. The methodology (QLS-1.1 is current; QLS-1.0 scores still verify) is open and frozen per version; see [the specification](docs/score.md).
 
 ---
 
@@ -254,7 +254,7 @@ print(f"95% CI: [{result['ci_lower']:.2f}, {result['ci_upper']:.2f}]")
 |--------|-------------|
 | `quantlite.forensics` | Deflated Sharpe Ratio, Probabilistic Sharpe, haircut adjustments, minimum track record |
 | `quantlite.honesty_check` | One call, one verdict: PSR, deflated Sharpe with the luck benchmark, minimum track record, bootstrap interval, and PBO when the trials are supplied |
-| `quantlite.reference_check` | Reproduces 19 published results (deflated and probabilistic Sharpe, minimum track record, normal tail constants, Kelly, Parkinson) and shows the differences; `python -m quantlite.reference` for CI |
+| `quantlite.reference_check` | Reproduces 29 published results (deflated and probabilistic Sharpe, minimum track record, normal tail constants, Kelly, Parkinson, Sharpe and Sortino, Black-Scholes, effective bets, copula tail dependence) and shows the differences; `python -m quantlite.reference` for CI |
 | `quantlite.overfit` | CSCV/PBO, TrialTracker, multiple testing correction, walk-forward validation |
 | `quantlite.resample` | Block and stationary bootstrap, confidence intervals for Sharpe and drawdown |
 

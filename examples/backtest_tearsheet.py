@@ -102,7 +102,9 @@ print("  Saved backtest_drawdown.png")
 # 3. Monthly returns heatmap
 # ============================================================
 strat_series = pd.Series(strat_returns, index=dates)
-monthly = strat_series.resample("M").apply(lambda x: (1 + x).prod() - 1)
+# Grouping by calendar month works on every supported pandas; the "M" resample
+# alias was removed in pandas 3.
+monthly = (1 + strat_series).groupby(strat_series.index.to_period("M")).prod() - 1
 monthly_df = pd.DataFrame({"year": monthly.index.year, "month": monthly.index.month, "ret": monthly.values})
 pivot = monthly_df.pivot(index="year", columns="month", values="ret")
 pivot.columns = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",

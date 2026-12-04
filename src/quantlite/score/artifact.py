@@ -4,10 +4,11 @@ A score that cannot be independently reproduced is just a claim. The
 artifact is the reproducibility contract: it records the methodology
 version, every scoring parameter, a digest of the input returns, and a
 content hash over the canonical JSON representation. Anyone holding the
-original return series can recompute the score with the same library
-version and confirm the artifact bit for bit.
+original return series can recompute the score under the recorded
+methodology version, with any library version that computes it, and
+confirm the artifact's score, grade, components and flags.
 
-Canonicalisation rules (QLS-1.0):
+Canonicalisation rules (all methodology versions):
 
 - Input returns are cast to little-endian float64 before hashing, so the
   digest is identical across platforms.
@@ -103,7 +104,8 @@ class ScoreArtifact:
     components : dict
         Component scores in [0, 100], keyed by component name.
     metrics : dict
-        Supporting raw metrics (Sharpe, drawdown, CVaR, etc.).
+        Supporting raw metrics (Sharpe, drawdown, CVaR, etc.). A metric
+        with no defined value is ``None`` (``null`` in the JSON).
     flags : tuple of IntegrityFlag
         Integrity findings on the track record.
     created_at : str
@@ -124,7 +126,7 @@ class ScoreArtifact:
     score: float
     grade: str
     components: dict[str, float]
-    metrics: dict[str, float]
+    metrics: dict[str, float | None]
     flags: tuple[IntegrityFlag, ...]
     created_at: str
     content_hash: str = field(default="")

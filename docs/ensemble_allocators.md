@@ -27,7 +27,9 @@ print(result.blended_weights)
 print(result.strategy_weights)
 ```
 
-If `strategies` is not provided, HRP and risk parity are computed automatically from `returns_df`.
+If `strategies` is not provided, HRP and risk parity are computed automatically from `returns_df`. No Black-Litterman or Kelly strategy is built; pass those in `strategies`.
+
+An unknown `weighting`, `"inverse_error"` without `strategy_errors`, or `"regime_confidence"` without `regime_confidences` raises `ValueError`; these used to return equal weights without a message. The arguments `market_caps`, `views`, `view_confidences` and `kelly_returns` have no effect and will be removed; passing any of them emits a `FutureWarning`.
 
 **Parameters:**
 

@@ -19,7 +19,8 @@ from scipy import stats
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from quantlite.data_generation import merton_jump_diffusion
-from quantlite.risk.evt import fit_gpd, hill_estimator, return_level
+from quantlite.risk.evt import fit_gpd, hill_estimator
+from quantlite.viz.risk import plot_return_levels
 from quantlite.viz.theme import FEW_PALETTE, apply_few_theme
 
 OUT = os.path.join(os.path.dirname(__file__), "..", "docs", "images")
@@ -107,27 +108,11 @@ print("  Saved qq_plots.png")
 # ============================================================
 # 3. Return level plot with confidence bands
 # ============================================================
-fig, ax = plt.subplots(figsize=(8, 5))
+# The library's chart: the curve starts at the shortest return period the fit
+# supports, and the band is the delta-method band, which widens with the period.
+fig, ax = plot_return_levels(gpd, max_period=10000, n_points=60, figsize=(8, 5))
 
-periods = np.logspace(1, np.log10(10000), 60)
-levels = [return_level(gpd, rp) for rp in periods]
-
-ax.plot(periods, levels, color=FEW_PALETTE["primary"], linewidth=2)
-
-# Confidence bands (delta method approximation)
-se = gpd.scale / np.sqrt(gpd.n_exceedances)
-upper = [lv + 1.96 * se for lv in levels]
-lower = [lv - 1.96 * se for lv in levels]
-ax.fill_between(periods, lower, upper, alpha=0.15, color=FEW_PALETTE["primary"])
-
-# Key return levels
-for rp in [100, 1000, 5000]:
-    rl = return_level(gpd, rp)
-    ax.plot(rp, rl, "o", color=FEW_PALETTE["negative"], markersize=6, zorder=5)
-    ax.annotate(f"1-in-{rp}: {rl:.3f}", xy=(rp, rl),
-                xytext=(rp * 1.3, rl + 0.002), fontsize=9,
-                color=FEW_PALETTE["negative"])
-
+# The chart labels the 1-in-100, 1-in-1,000 and 1-in-5,000 levels itself.
 ax.set_xscale("log")
 ax.set_xlabel("Return period (trading days)")
 ax.set_ylabel("Estimated loss")

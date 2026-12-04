@@ -144,14 +144,18 @@ def fourth_quadrant(returns: ArrayLike) -> FourthQuadrantResult:
     'payoff_nonlinearity' above 2, which normal returns exceed threefold,
     so the test was on kurtosis alone. It now compares the ratio with its
     value for normal returns.
+
+    Before QuantLite 1.13 'kurtosis' scaled by the sample standard deviation
+    (ddof=1) but averaged the fourth power with divisor n, so it matched
+    neither the population nor the bias-corrected convention: for 40 points
+    it ran about 0.2 below the population excess kurtosis. It is now the
+    population excess kurtosis, ``scipy.stats.kurtosis`` with its defaults.
     """
     r = _to_array(returns)
 
-    # Excess kurtosis (normal = 0)
+    # Population excess kurtosis, m4 / m2^2 - 3 (normal = 0); 0 for a constant series.
     n = r.size
-    mean = np.mean(r)
-    std = np.std(r, ddof=1) if n > 1 else 1.0
-    kurt = 0.0 if std == 0 else float(np.mean(((r - mean) / std) ** 4) - 3.0)
+    kurt = 0.0 if np.ptp(r) == 0 else float(stats.kurtosis(r))
 
     fat_tailed = kurt > 1.0
 
@@ -406,12 +410,26 @@ def skin_in_game_score(
         Keys: 'alignment' (correlation), 'downside_sharing' (ratio of
         manager downside to fund downside), 'upside_asymmetry',
         'score' (composite: 1.0 = perfect alignment).
+
+    Raises
+    ------
+    ValueError
+        If the two series differ in length, or either is empty.
+
+    Notes
+    -----
+    Before QuantLite 1.13 unequal series were cut to the shorter length
+    without warning, which pairs each manager return with the wrong fund
+    period. A series of 12 months against one of 10 silently dropped the
+    last two months of the longer one.
     """
     m = _to_array(manager_returns)
     f = _to_array(fund_returns)
-    min_len = min(m.size, f.size)
-    m = m[:min_len]
-    f = f[:min_len]
+    if m.size != f.size:
+        raise ValueError(
+            f"manager_returns has {m.size} observations and fund_returns has {f.size}; "
+            "they must cover the same periods. Align the two series before scoring."
+        )
 
     # Correlation as alignment measure
     alignment = 0.0 if np.std(m) == 0 or np.std(f) == 0 else float(np.corrcoef(m, f)[0, 1])

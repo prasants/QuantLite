@@ -183,7 +183,10 @@ def _infer_interval_hours(rates: pd.Series, name: str, override: float | None) -
     # spacings of a perfectly healthy series are not identical. Quantise
     # to the minute before looking for the mode; no venue settles
     # funding at sub-minute cadence.
-    stamps = np.asarray(rates.index.values, dtype="datetime64[ns]").astype(np.int64)
+    index = pd.DatetimeIndex(rates.index)
+    if index.tz is not None:
+        index = index.tz_convert(None)  # UTC wall time; spacings are unchanged
+    stamps = index.to_numpy(dtype="datetime64[ns]").astype(np.int64)
     minutes = np.rint(np.diff(stamps) / 6e10).astype(np.int64)
     values, counts = np.unique(minutes, return_counts=True)
     order = np.argsort(-counts, kind="stable")
@@ -394,6 +397,15 @@ def hedge_carry(
     percent on short windows. The invariant, enforced by a property
     test: the totals equal ``funding_leg_cost`` of each leg over that
     window, nothing more.
+
+    Notes
+    -----
+    Before QuantLite 1.13 the daily series covered only the days on which
+    the house leg had a settlement, so hedge cashflows on other days were
+    dropped: ``net_carry`` of 530 came with a ``daily_net`` summing to 470.
+    The daily series now spans the union of both legs' days and sums to
+    ``net_carry``; ``daily_std``, ``worst_day`` and ``best_day`` follow from
+    it.
     """
     _validate_side(house_side)
     house_leg = funding_leg_cost(house_rates, notional, house_side, dropna=dropna)
@@ -437,8 +449,9 @@ def hedge_carry(
     span_days = (end - start).total_seconds() / 86400.0
     annualised = net_carry * 365.0 / span_days
 
-    daily_cost = house_leg.resample("D").sum() + hedge_leg.resample("D").sum().reindex(
-        house_leg.resample("D").sum().index, fill_value=0.0
+    # Union of both legs' days, so that the daily series sums to net_carry.
+    daily_cost = house_leg.resample("D").sum().add(
+        hedge_leg.resample("D").sum(), fill_value=0.0
     )
     daily_net = -daily_cost
     daily_net.name = "daily_net_carry"

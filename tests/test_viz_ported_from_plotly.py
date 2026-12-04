@@ -183,12 +183,27 @@ class TestChangepoints:
         from quantlite.regimes.changepoint import detect_changepoints
         from quantlite.viz.regimes import plot_changepoints
 
-        eq = returns["equity"].iloc[-750:]
-        cps = detect_changepoints(eq)[:4]
+        # The bundled equity series has one volatility throughout, so the
+        # detector finds nothing in it. Triple the volatility over two
+        # stretches to give it four breaks to find.
+        eq = returns["equity"].iloc[-750:].copy()
+        eq.iloc[150:300] *= 3
+        eq.iloc[450:600] *= 3
+        cps = detect_changepoints(eq)
+        assert [cp.direction for cp in cps] == [
+            "increase_variance", "decrease_variance", "increase_variance", "decrease_variance",
+        ]
         fig, ax = _no_layout_warnings(plot_changepoints, eq, cps)
         labels = _texts(ax)
         assert len(labels) == 4 and all(t.strip()[:2] == "20" for t in labels)
         # Close neighbours are staggered onto different rows.
+        from quantlite.regimes.changepoint import ChangePoint
+
+        close = [
+            ChangePoint(index=i, date=eq.index[i], confidence=0.8, direction="increase_mean")
+            for i in (300, 310, 320)
+        ]
+        fig, ax = _no_layout_warnings(plot_changepoints, eq, close)
         ys = [t.get_position()[1] for t in ax.texts]
         assert len(set(ys)) > 1
 

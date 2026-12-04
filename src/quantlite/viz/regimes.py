@@ -71,7 +71,7 @@ def plot_regime_timeline(
 
     # Cumulative return line
     ax_main.plot(cum, color=FEW_PALETTE["grey_dark"], linewidth=1.2)
-    ax_main.set_ylabel("Cumulative Return")
+    ax_main.set_ylabel("growth of 1")
     ax_main.set_title("Returns with Regime Timeline")
 
     # Regime colour band
@@ -153,10 +153,11 @@ def plot_regime_distributions(
 
         # Annotate mean and vol
         mu = np.mean(r_data)
-        sigma = np.std(r_data, ddof=1) if len(r_data) > 1 else 0
+        # one observation has no sample standard deviation
+        vol_text = f"{np.std(r_data, ddof=1):.4f}" if len(r_data) > 1 else "n/a"
         ax.text(
             0.95, 0.95,
-            f"mean: {mu:.4f}\nvol: {sigma:.4f}",
+            f"mean: {mu:.4f}\nvol: {vol_text}",
             transform=ax.transAxes, fontsize=8,
             va="top", ha="right", color=FEW_PALETTE["grey_dark"],
         )
@@ -259,7 +260,7 @@ def plot_regime_summary(
         colour = _REGIME_COLOURS[reg[i] % len(_REGIME_COLOURS)]
         ax_timeline.axvspan(i - 0.5, i + 0.5, color=colour, alpha=0.1)
 
-    ax_timeline.set_ylabel("Cumulative Return")
+    ax_timeline.set_ylabel("growth of 1")
     ax_timeline.set_title("Regime Summary", fontsize=13)
 
     # Middle: one distribution per regime
@@ -287,11 +288,11 @@ def plot_regime_summary(
         r_data = arr[reg == r]
         n = len(r_data)
         mu = np.mean(r_data)
-        sigma = np.std(r_data, ddof=1) if n > 1 else 0
+        sigma_text = f"{np.std(r_data, ddof=1):.5f}" if n > 1 else "n/a"
         var95 = value_at_risk(r_data, 0.05) if n >= 2 else float("nan")
         cvar95 = cvar(r_data, 0.05) if n >= 2 else float("nan")
         rows.append([
-            f"R{r}", str(n), f"{mu:.5f}", f"{sigma:.5f}",
+            f"R{r}", str(n), f"{mu:.5f}", sigma_text,
             f"{var95:.5f}", f"{cvar95:.5f}",
         ])
 

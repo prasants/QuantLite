@@ -102,6 +102,8 @@ Add a rule-based alert. Currently supported conditions:
 
 - `"regime_change"`: fires when `regime != previous_regime`
 
+Any other condition raises `ValueError`; use `add_threshold` for threshold alerts. Auto-generated rule names come from a counter that never repeats, so removing a rule cannot lead to a later rule overwriting a live one. `AlertManager(max_history=0)` keeps no history. A `NaN` or missing value is ignored by a cross rule and does not replace its stored previous value.
+
 ```python
 rule = manager.add_rule(
     "ETH-USD",

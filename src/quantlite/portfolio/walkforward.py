@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
 import numpy as np
 import pandas as pd
@@ -72,15 +73,21 @@ class WalkForwardResult:
     window_type: str
 
 
-def sharpe_score(returns: np.ndarray, risk_free: float = 0.0) -> float:
+def sharpe_score(returns: np.ndarray, risk_free: float = 0.0, *, freq: int = 252) -> float:
     """Compute annualised Sharpe ratio.
 
     Args:
         returns: Array of simple returns.
         risk_free: Annualised risk-free rate.
+        freq: Periods per year (252 daily, 52 weekly, 12 monthly).
 
     Returns:
         Annualised Sharpe ratio.
+
+    Notes:
+        Before QuantLite 1.13 the annualisation used 252 periods a year
+        whatever the data. For weekly returns with a mean of 0.2% and a
+        standard deviation of 1% it gave 3.17 where 1.44 is right (``freq=52``).
     """
     if len(returns) < 2:
         return 0.0
@@ -88,41 +95,55 @@ def sharpe_score(returns: np.ndarray, risk_free: float = 0.0) -> float:
     sigma = float(np.std(returns, ddof=1))
     if sigma < 1e-12:
         return 0.0
-    rf_periodic = (1 + risk_free) ** (1 / 252) - 1
-    return float((mu - rf_periodic) / sigma * np.sqrt(252))
+    rf_periodic = (1 + risk_free) ** (1 / freq) - 1
+    return float((mu - rf_periodic) / sigma * np.sqrt(freq))
 
 
-def sortino_score(returns: np.ndarray, risk_free: float = 0.0) -> float:
+def sortino_score(returns: np.ndarray, risk_free: float = 0.0, *, freq: int = 252) -> float:
     """Compute annualised Sortino ratio.
 
     Args:
         returns: Array of simple returns.
         risk_free: Annualised risk-free rate.
+        freq: Periods per year (252 daily, 52 weekly, 12 monthly).
 
     Returns:
         Annualised Sortino ratio.
+
+    Notes:
+        Before QuantLite 1.13 the annualisation used 252 periods a year
+        whatever the data, so a weekly series was scaled by sqrt(252) where
+        sqrt(52) is right: a factor of 2.2 too high. Pass ``freq``.
     """
     if len(returns) < 2:
         return 0.0
     mu = float(np.mean(returns))
-    rf_periodic = (1 + risk_free) ** (1 / 252) - 1
-    downside = returns[returns < rf_periodic] - rf_periodic
-    if len(downside) < 1:
+    rf_periodic = (1 + risk_free) ** (1 / freq) - 1
+    # Shortfall below the target over every period, not the losing ones
+    # only (Sortino and Price, 1994); see quantlite.risk.metrics.sortino_ratio.
+    shortfall = np.minimum(np.asarray(returns, dtype=float) - rf_periodic, 0.0)
+    if not (shortfall < 0).any():
         return 0.0
-    downside_std = float(np.sqrt(np.mean(downside ** 2)))
+    downside_std = float(np.sqrt(np.mean(shortfall ** 2)))
     if downside_std < 1e-12:
         return 0.0
-    return float((mu - rf_periodic) / downside_std * np.sqrt(252))
+    return float((mu - rf_periodic) / downside_std * np.sqrt(freq))
 
 
-def calmar_score(returns: np.ndarray) -> float:
+def calmar_score(returns: np.ndarray, *, freq: int = 252) -> float:
     """Compute Calmar ratio (annualised return / max drawdown).
 
     Args:
         returns: Array of simple returns.
+        freq: Periods per year (252 daily, 52 weekly, 12 monthly).
 
     Returns:
         Calmar ratio (positive is better).
+
+    Notes:
+        Before QuantLite 1.13 the return was annualised with 252 periods a
+        year whatever the data. For 52 weekly returns compounding to 1.787 it
+        reported an annual return of 1565% where 78.7% is right. Pass ``freq``.
     """
     if len(returns) < 2:
         return 0.0
@@ -132,7 +153,7 @@ def calmar_score(returns: np.ndarray) -> float:
     max_dd = float(min(np.min(drawdowns), 0.0))
     if abs(max_dd) < 1e-12:
         return 0.0
-    ann_ret = float(equity[-1] ** (252.0 / len(returns)) - 1.0)
+    ann_ret = float(equity[-1] ** (freq / len(returns)) - 1.0)
     return ann_ret / abs(max_dd)
 
 
@@ -161,6 +182,8 @@ def walk_forward(
     window_type: str = "expanding",
     scoring: str | Callable[[np.ndarray], float] = "sharpe",
     min_is_observations: int = 60,
+    *,
+    freq: int = 252,
 ) -> WalkForwardResult:
     """Run walk-forward optimisation.
 
@@ -179,6 +202,9 @@ def walk_forward(
         scoring: Scoring function. One of ``"sharpe"``, ``"sortino"``,
             ``"calmar"``, ``"max_dd"``, or a callable.
         min_is_observations: Minimum in-sample observations required.
+        freq: Periods per year, passed to the built-in scoring functions
+            (``"sharpe"``, ``"sortino"``, ``"calmar"``). A callable
+            ``scoring`` is used as given.
 
     Returns:
         ``WalkForwardResult`` with per-fold and aggregate metrics.
@@ -196,13 +222,13 @@ def walk_forward(
         score_fn = scoring
         score_name = getattr(scoring, "__name__", "custom")
     elif scoring == "sharpe":
-        score_fn = sharpe_score
+        score_fn = partial(sharpe_score, freq=freq)
         score_name = "sharpe"
     elif scoring == "sortino":
-        score_fn = sortino_score
+        score_fn = partial(sortino_score, freq=freq)
         score_name = "sortino"
     elif scoring == "calmar":
-        score_fn = calmar_score
+        score_fn = partial(calmar_score, freq=freq)
         score_name = "calmar"
     elif scoring == "max_dd":
         score_fn = max_drawdown_score

@@ -13,6 +13,7 @@ from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
+import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 
@@ -94,11 +95,17 @@ def plot_conditional_volatility(
         vols = fit.forecast(horizon=forecast_horizon)
         fx: np.ndarray
         if index is not None and len(index) >= 2:
-            # Extend a datetime index by its own spacing; fall back to
+            # A weekday-only index continues with the next business days.
+            # Any other index continues with its median gap. Fall back to
             # observation numbers if the index will not extend cleanly.
             try:
-                step = index[-1] - index[-2]
-                fx = np.asarray([index[-1] + step * (h + 1) for h in range(forecast_horizon)])
+                if isinstance(index, pd.DatetimeIndex) and bool((index.day_of_week < 5).all()):
+                    fx = pd.bdate_range(
+                        index[-1] + pd.Timedelta(days=1), periods=forecast_horizon,
+                    ).to_numpy()
+                else:
+                    step = pd.Series(index).diff().dropna().median()
+                    fx = np.asarray([index[-1] + step * (h + 1) for h in range(forecast_horizon)])
             except TypeError:
                 fx = np.arange(n, n + forecast_horizon)
         else:

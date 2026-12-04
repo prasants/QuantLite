@@ -120,13 +120,23 @@ model failed to capture. Run `arch_lm_test` before fitting at all: if
 there is no conditional heteroskedasticity in the data, a GARCH fit
 is an exercise in decorating noise.
 
-### Forecasting honestly
+### Forecasting
 
 GARCH and GJR forecasts use the closed-form variance recursion and
-revert geometrically to the long-run level. EGARCH has no closed
-form; its forecast is simulation-based, and you should pass a seed if
-you need the same answer twice. The documentation says this because
-the difference is real, not because it is interesting.
+revert geometrically to the long-run level. EGARCH with Gaussian
+innovations is exact too: the expected variance at each horizon
+follows a closed form that includes the Jensen term, and it tends to
+`unconditional_vol`. EGARCH with Student-t innovations has no finite
+long-run variance (the mean of `exp(c |z|)` is infinite for a t
+variable), so its forecast is simulation-based and sits above
+`unconditional_vol`, which there is the level of the mean log
+variance. The simulated forecast uses `seed=0` by default so that it
+repeats; pass `seed=None` to draw fresh numbers.
+
+`GARCHFit.loglik` is the log-likelihood of returns in percent (the
+returns times 100), so it is lower than the log-likelihood in return
+units by `n * ln(100)`. AIC and BIC carry the same shift, which does
+not change any comparison between fits to the same data.
 
 ---
 

@@ -81,7 +81,9 @@ class Scenario:
         Parameters
         ----------
         spike_to : float
-            Target correlation level (typically 0.7 to 0.95).
+            Target correlation level (typically 0.7 to 0.95). It is stored
+            on the scenario and not used by :func:`stress_test` or
+            :func:`fragility_heatmap`.
         """
         self.correlation_spike = spike_to
         return self
@@ -92,7 +94,9 @@ class Scenario:
         Parameters
         ----------
         days : int
-            Number of trading days the scenario persists.
+            Number of trading days the scenario persists. It is stored
+            on the scenario and not used by :func:`stress_test` or
+            :func:`fragility_heatmap`.
         """
         self.duration_days = days
         return self
@@ -229,8 +233,9 @@ def fragility_heatmap(
 ) -> dict[str, dict[str, float]]:
     """Compute a fragility heatmap across scenarios.
 
-    For each scenario, shows the impact on each position, classifying
-    them as fragile, robust, or antifragile.
+    For each scenario, returns the impact on each position (weight times
+    shock). It reports impact values only and does not classify positions
+    as fragile, robust or antifragile.
 
     Parameters
     ----------
@@ -266,49 +271,89 @@ def shock_propagation(
 ) -> dict[str, float]:
     """Model how an initial shock cascades through correlated assets.
 
+    Shocked assets keep their shock. Each unshocked asset receives the
+    conditional expectation of its return given the shocked returns,
+    under the sample covariance (Kupiec 1998, "Stress testing in a value
+    at risk framework"): ``E[r_U | r_S = s] = Cov_US Cov_SS^-1 s``. A
+    volatile asset therefore passes more to a calm one than the reverse,
+    and shocks to correlated assets are not counted twice.
+
     Parameters
     ----------
     returns : dict of array-like
-        Historical returns per asset. Used to estimate correlations
-        if no explicit matrix is provided.
+        Historical returns per asset, aligned by position, all of the
+        same length. Used to estimate the covariance.
     initial_shock : dict
         Asset -> shock magnitude for the initial event.
     correlation_matrix : ndarray, optional
-        Pre-computed correlation matrix. If None, estimated from returns.
+        Pre-computed correlation matrix, in the order of ``returns``. It
+        is combined with the sample volatilities of ``returns`` to form
+        the covariance. If None, the sample covariance is used.
 
     Returns
     -------
     dict
         Asset -> propagated shock magnitude after cascade.
+
+    Raises
+    ------
+    ValueError
+        If the return series differ in length, hold fewer than two
+        observations or non-finite values, if ``correlation_matrix`` has
+        the wrong shape, or if the shocked assets' covariance is singular
+        (for example two identical series, or a constant one): shock one
+        of them.
+
+    Notes
+    -----
+    Before QuantLite 1.13 each unshocked asset received the sum of
+    correlation times shock over the shocked assets. That ignored
+    volatility, and over-counted correlated shocks: shocks of -0.10 to two
+    assets correlated 0.8 gave a third asset, correlated 0.9 with both,
+    -0.18, more than either shock. The conditional expectation gives -0.10.
+    Series of different lengths were also silently truncated to the
+    shortest; they now raise.
     """
     assets = list(returns.keys())
     n = len(assets)
 
-    # Build return matrix
-    min_len = min(np.asarray(returns[a], dtype=float).ravel().size for a in assets)
-    ret_matrix = np.column_stack(
-        [np.asarray(returns[a], dtype=float).ravel()[:min_len] for a in assets]
-    )
+    columns = [np.asarray(returns[a], dtype=float).ravel() for a in assets]
+    lengths = {a: c.size for a, c in zip(assets, columns)}
+    if len(set(lengths.values())) > 1:
+        raise ValueError(
+            f"return series must have the same length, got {lengths}. "
+            "Align them first, for example by date."
+        )
+    ret_matrix = np.column_stack(columns)
+    if ret_matrix.shape[0] < 2:
+        raise ValueError("need at least two observations per asset to estimate a covariance.")
+    if not np.isfinite(ret_matrix).all():
+        raise ValueError("returns contain NaN or infinite values; clean them first.")
+
+    shock_vec = np.array([initial_shock.get(a, 0.0) for a in assets])
+    shocked = np.array([a in initial_shock for a in assets])
+    if n < 2 or shocked.all() or not shocked.any():
+        return {a: float(shock_vec[i]) for i, a in enumerate(assets)}
 
     if correlation_matrix is None:
-        if n < 2:
-            # Single asset: just return the initial shock
-            return {a: initial_shock.get(a, 0.0) for a in assets}
-        correlation_matrix = np.corrcoef(ret_matrix, rowvar=False)
+        cov = np.atleast_2d(np.cov(ret_matrix, rowvar=False))
+    else:
+        corr = np.asarray(correlation_matrix, dtype=float)
+        if corr.shape != (n, n):
+            raise ValueError(f"correlation_matrix must be {n} by {n}, got {corr.shape}.")
+        vols = np.std(ret_matrix, axis=0, ddof=1)
+        cov = corr * np.outer(vols, vols)
 
-    # Build initial shock vector
-    shock_vec = np.array([initial_shock.get(a, 0.0) for a in assets])
+    s_idx = np.flatnonzero(shocked)
+    u_idx = np.flatnonzero(~shocked)
+    cov_ss = cov[np.ix_(s_idx, s_idx)]
+    cov_us = cov[np.ix_(u_idx, s_idx)]
+    if np.linalg.matrix_rank(cov_ss) < len(s_idx):
+        raise ValueError(
+            "the shocked assets' covariance is singular (identical, perfectly correlated or "
+            "constant series); shock only one of each such group."
+        )
 
-    # Propagate: shocked assets influence others via correlation
-    # Each non-shocked asset absorbs correlated impact
     propagated = shock_vec.copy()
-    for i, asset in enumerate(assets):
-        if asset not in initial_shock:
-            # Weighted average of correlations with shocked assets
-            corr_impact = 0.0
-            for j, other in enumerate(assets):
-                if other in initial_shock:
-                    corr_impact += correlation_matrix[i, j] * shock_vec[j]
-            propagated[i] = corr_impact
-
+    propagated[u_idx] = cov_us @ np.linalg.solve(cov_ss, shock_vec[s_idx])
     return {asset: float(propagated[i]) for i, asset in enumerate(assets)}

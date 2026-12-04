@@ -74,7 +74,7 @@ A block bootstrap (which preserves the autocorrelation a plain
 bootstrap would destroy) puts an interval on the data's number. The
 interval appears in `explain()` when requested. For `"var"` on small
 samples the interval is slow, because every resample refits a
-Student-t; the docstring says so.
+generalised Pareto tail; the docstring says so.
 
 ## What it refuses
 

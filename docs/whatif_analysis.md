@@ -43,7 +43,7 @@ print(result.comparison_table)
 
 ### `stress_correlations(returns_df, weights, stress_factor, freq)`
 
-Multiplies off-diagonal correlations by `stress_factor` (capped at ±0.99), ensures positive semi-definiteness, and generates synthetic stressed returns.
+Multiplies off-diagonal correlations by `stress_factor` (capped at ±0.99), ensures positive semi-definiteness, and transforms the actual returns so that they carry the stressed correlations while each asset keeps its own mean and volatility. A factor of 1.0 returns the base case exactly. A negative correlation moves further negative under a factor above 1, so to stress a hedge that fails, pass a factor below 1.
 
 ```python
 from quantlite.explain.whatif import stress_correlations

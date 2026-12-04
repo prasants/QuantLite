@@ -47,10 +47,18 @@ param_var = value_at_risk(returns, alpha=0.05, method="parametric")
 # Cornish-Fisher VaR: adjusts for skewness and excess kurtosis
 cf_var = value_at_risk(returns, alpha=0.05, method="cornish-fisher")
 
+# Extreme value VaR: a Generalised Pareto fit to the losses above the 90th percentile
+evt_var = value_at_risk(returns, alpha=0.01, method="evt")
+
+# Student-t VaR: the quantile of a Student-t fitted to the whole sample
+t_var = value_at_risk(returns, alpha=0.05, method="student-t")
+
 print(f"Historical:    {hist_var:.5f}")
 print(f"Parametric:    {param_var:.5f}")
 print(f"Cornish-Fisher:{cf_var:.5f}")
 ```
+
+`method="evt"` is always the peaks-over-threshold estimate of McNeil, Frey and Embrechts (2005), `u + (sigma / xi) * ((n / N_u * alpha) ** -xi - 1)`. It raises `ValueError` when fewer than 10 losses exceed the threshold, so it needs a sample of about 100 or more. The Student-t estimate is a separate method, `"student-t"`.
 
 The Cornish-Fisher expansion corrects the Gaussian quantile using the third and fourth moments:
 
@@ -76,10 +84,10 @@ print(f"CVaR 99%: {cvar_99:.5f}")
 ```python
 from quantlite.risk.metrics import sortino_ratio, calmar_ratio, omega_ratio, tail_ratio
 
-# Sortino: uses downside deviation only (penalises losses, not upside volatility)
+# Sortino: mean return over the downside deviation, taken over every period
 sortino = sortino_ratio(returns, risk_free_rate=0.04, freq=252)
 
-# Calmar: annualised return / max drawdown (measures pain-adjusted performance)
+# Calmar: compound annual return / max drawdown (measures pain-adjusted performance)
 calmar = calmar_ratio(returns, freq=252)
 
 # Omega: probability-weighted gains over losses (captures the full distribution)
@@ -188,7 +196,7 @@ block_maxima = np.array([
 ])
 
 gev = fit_gev(block_maxima)
-print(f"GEV shape: {gev.shape:.4f}")
+print(f"GEV shape (xi): {gev.shape:.4f}")  # xi > 0 is a heavy tail (Coles, 2001)
 print(f"GEV loc:   {gev.loc:.4f}")
 print(f"GEV scale: {gev.scale:.4f}")
 ```
@@ -215,6 +223,9 @@ The POT method combines threshold selection with GPD fitting:
 from quantlite.risk.evt import peaks_over_threshold
 
 exceedances, gpd_fit = peaks_over_threshold(returns, threshold=None)
+# exceedances holds the raw losses above the threshold; the GPD is fitted to
+# the excesses (loss minus gpd_fit.threshold). The default threshold here is the
+# 90th percentile of losses; fit_gpd on its own defaults to the 95th.
 print(f"Found {len(exceedances)} exceedances")
 print(f"GPD fit: {gpd_fit}")
 ```
@@ -304,3 +315,5 @@ prices = kou_double_exponential_jump(
 ```
 
 The asymmetry (eta2 < eta1) captures the empirical observation that downward jumps tend to be larger than upward ones.
+
+By default `mu` is the drift of the continuous part only, so the expected price grows at `mu + lam * kappa`, where `kappa = E[exp(J)] - 1` is negative here. Pass `compensated=True` to subtract `lam * kappa` from the drift, so that `mu` is the expected growth rate of the price, `E[S_T] = S0 * exp(mu * T)`. `merton_jump_diffusion` takes the same option.

@@ -33,11 +33,11 @@ Add a shock to a specific asset. Magnitude is expressed as a decimal (e.g. -0.40
 
 ### `.correlations(spike_to)`
 
-Set the correlation spike level during the scenario. During crises, correlations typically spike to 0.7-0.95, destroying diversification benefits.
+Set the correlation spike level during the scenario. During crises, correlations typically spike to 0.7-0.95, destroying diversification benefits. The value is stored on the scenario and is not used by `stress_test` or `fragility_heatmap`.
 
 ### `.duration(days)`
 
-Set the scenario duration in trading days.
+Set the scenario duration in trading days. It is stored on the scenario and is not used by `stress_test` or `fragility_heatmap`.
 
 ### Chaining
 
@@ -118,7 +118,7 @@ print(f"Survives: {result['survival']}")
 
 ### `fragility_heatmap(weights, scenarios, returns=None)`
 
-Compute a fragility heatmap across multiple scenarios. Shows the impact on each position under each scenario.
+Compute a fragility heatmap across multiple scenarios. Shows the impact (weight times shock) on each position under each scenario. It reports impact values only; it does not classify positions.
 
 ```python
 from quantlite.scenarios import fragility_heatmap, SCENARIO_LIBRARY
@@ -147,7 +147,7 @@ for scenario_name, impacts in heatmap.items():
 
 ### `shock_propagation(returns, initial_shock, correlation_matrix=None)`
 
-Model how an initial shock cascades through correlated assets. Uses empirical correlations (or a supplied matrix) to estimate second-order effects.
+Model how an initial shock cascades through correlated assets. Shocked assets keep their shock. Each unshocked asset receives its expected return given the shocks, `Cov_US Cov_SS^-1 s`, under the sample covariance of `returns` (Kupiec 1998). When a correlation matrix is supplied it is combined with the sample volatilities. The return series must have the same length; singular shocked-asset covariances raise `ValueError`.
 
 ```python
 import numpy as np

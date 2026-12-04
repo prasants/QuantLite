@@ -48,6 +48,8 @@ def tearsheet(
     sections: list[str] | None = None,
     title: str = "Portfolio Tearsheet",
     commentary: str | None = None,
+    *,
+    freq: int = 252,
 ) -> str:
     """Generate a tearsheet report from a backtest result.
 
@@ -65,13 +67,29 @@ def tearsheet(
             portfolio through the historical crises its dates cover.
         title: Report title displayed at the top.
         commentary: Optional commentary paragraph.
+        freq: Periods per year of the backtest (252 for daily, 12 for
+            monthly), used for every annualised figure and stated beside
+            them in the report.
 
     Returns:
         The HTML content as a string (even when saving as PDF).
 
     Raises:
-        ValueError: If an unknown section name is provided.
+        ValueError: If an unknown section name is provided, or ``freq`` is
+            less than 1.
+
+    Notes:
+        Before QuantLite 1.13 every annualised figure assumed 252 periods
+        per year and the report did not say so. On monthly data the
+        annualised volatility printed was 60.41% where 13.18% is right.
+        If weasyprint's system library is missing, a ``.pdf`` save writes a
+        one-page placeholder and emits a ``UserWarning``.
     """
+    if freq < 1:
+        raise ValueError(
+            f"freq must be a positive number of periods per year (252 for daily, 12 for "
+            f"monthly), got {freq}"
+        )
     portfolio_value: pd.Series = backtest_result.portfolio_value
     regime_labels: np.ndarray | None = getattr(
         backtest_result, "regime_labels", None
@@ -86,7 +104,7 @@ def tearsheet(
     section_html: list[str] = []
     for name in chosen:
         if name == "summary":
-            section_html.append(executive_summary_section(portfolio_value))
+            section_html.append(executive_summary_section(portfolio_value, freq=freq))
         elif name == "risk":
             section_html.append(risk_section(portfolio_value))
         elif name == "drawdown":
@@ -94,10 +112,10 @@ def tearsheet(
         elif name == "monthly":
             section_html.append(monthly_returns_section(portfolio_value))
         elif name == "rolling":
-            section_html.append(rolling_section(portfolio_value))
+            section_html.append(rolling_section(portfolio_value, freq=freq))
         elif name == "regimes":
             section_html.append(
-                regime_section(portfolio_value, regime_labels=regime_labels)
+                regime_section(portfolio_value, regime_labels=regime_labels, freq=freq)
             )
         elif name == "factors":
             section_html.append(factor_section())

@@ -17,7 +17,7 @@ The `quantlite.portfolio.walkforward` module supports:
 
 ## API Reference
 
-### `walk_forward(returns_df, optimiser, is_window=252, oos_window=63, window_type="expanding", scoring="sharpe", min_is_observations=60)`
+### `walk_forward(returns_df, optimiser, is_window=252, oos_window=63, window_type="expanding", scoring="sharpe", min_is_observations=60, *, freq=252)`
 
 Run walk-forward optimisation.
 
@@ -43,6 +43,7 @@ print(f"Folds: {len(result.folds)}")
 | `oos_window` | `int` | Out-of-sample window size |
 | `window_type` | `str` | `"expanding"` or `"sliding"` |
 | `scoring` | `str` or callable | `"sharpe"`, `"sortino"`, `"calmar"`, `"max_dd"` |
+| `freq` | `int` | Periods per year for the built-in scores (keyword-only, default 252; use 52 for weekly data) |
 
 **Returns:** `WalkForwardResult` with `folds`, `aggregate_score`, `aggregate_std`, `equity_curve`, `scoring_function`, `window_type`.
 
@@ -56,6 +57,7 @@ from quantlite.portfolio.walkforward import sharpe_score, sortino_score, calmar_
 sharpe = sharpe_score(returns_array)
 sortino = sortino_score(returns_array)
 calmar = calmar_score(returns_array)
+# weekly data: sharpe_score(returns_array, freq=52), and likewise for the others
 max_dd = max_drawdown_score(returns_array)
 ```
 

@@ -100,6 +100,8 @@ def fractional_kelly(
     returns: np.ndarray | pd.Series | list[float],
     fraction_of_kelly: float = 0.5,
     max_fraction: float = 5.0,
+    *,
+    freq: int = 252,
 ) -> KellyResult:
     """Compute a fractional Kelly allocation and simulate the equity curve.
 
@@ -111,10 +113,19 @@ def fractional_kelly(
         returns: Array of simple returns.
         fraction_of_kelly: Fraction of the full Kelly to use (0 to 1).
         max_fraction: Upper bound on the raw Kelly fraction.
+        freq: Periods per year, used to annualise the CAGR (252 for daily
+            returns, 52 for weekly, 12 for monthly).
 
     Returns:
         ``KellyResult`` with the equity curve and statistics.
+
+    Notes:
+        Before QuantLite 1.13 the CAGR always assumed 252 periods a year. For
+        52 weekly returns with final wealth 1.787 it reported 15.65 (1565%)
+        where 0.787 is right. Pass ``freq`` to match the data.
     """
+    if freq < 1:
+        raise ValueError(f"freq must be a positive number of periods per year, got {freq}")
     arr = np.asarray(returns, dtype=float)
     arr = arr[~np.isnan(arr)]
 
@@ -132,7 +143,7 @@ def fractional_kelly(
 
     final = float(equity[-1])
     n_periods = len(arr)
-    cagr = float(final ** (252.0 / max(n_periods, 1)) - 1.0) if final > 0 else -1.0
+    cagr = float(final ** (freq / max(n_periods, 1)) - 1.0) if final > 0 else -1.0
 
     label = "full_kelly" if fraction_of_kelly >= 1.0 else f"{fraction_of_kelly:.0%}_kelly"
 
@@ -155,7 +166,7 @@ def rolling_kelly(
     """Compute a rolling Kelly fraction over a sliding window.
 
     Re-estimates the optimal Kelly fraction at each step using the
-    most recent ``window`` observations.
+    ``window`` observations strictly before that step.
 
     Args:
         returns: Array of simple returns.
@@ -165,8 +176,15 @@ def rolling_kelly(
 
     Returns:
         Tuple of (kelly_fractions array, equity_curve array).
-        Both have the same length as returns. Kelly fractions for
-        the first ``window`` periods use the initial estimate.
+        Both have the same length as returns. The fraction for the first
+        ``window`` periods is 0 (not invested), because fewer than ``window``
+        past returns exist.
+
+    Notes:
+        Before QuantLite 1.13 the first ``window`` periods used the Kelly
+        estimate of the first ``window`` returns, which had not happened yet.
+        On a 300-day series the fraction at day 0 was 2.5, and 1.9e-06 when
+        days 1 to 49 were changed. It is now 0 until ``window`` returns exist.
     """
     arr = np.asarray(returns, dtype=float)
     arr = arr[~np.isnan(arr)]
@@ -175,16 +193,12 @@ def rolling_kelly(
     kelly_fracs = np.zeros(n)
     equity = np.ones(n + 1)
 
-    # Initial estimate from first window
-    init_window = arr[:min(window, n)]
-    init_kelly = optimal_kelly_fraction(init_window, max_fraction=max_fraction)
-
     for i in range(n):
         if i >= window:
             lookback = arr[i - window:i]
             raw_kelly = optimal_kelly_fraction(lookback, max_fraction=max_fraction)
         else:
-            raw_kelly = init_kelly
+            raw_kelly = 0.0  # fewer than `window` past returns: not invested
 
         f = raw_kelly * fraction_of_kelly
         kelly_fracs[i] = f
@@ -200,6 +214,8 @@ def kelly_with_drawdown_control(
     drawdown_reduction: float = 0.5,
     window: int = 126,
     max_fraction: float = 5.0,
+    *,
+    freq: int = 252,
 ) -> KellyResult:
     """Kelly sizing with a maximum drawdown circuit breaker.
 
@@ -215,12 +231,24 @@ def kelly_with_drawdown_control(
             circuit breaker (negative number, e.g. -0.15 for 15%).
         drawdown_reduction: Multiplicative reduction when breaker
             triggers (e.g. 0.5 = halve position size).
-        window: Rolling window for Kelly re-estimation.
+        window: Rolling window for Kelly re-estimation. The estimate for
+            period ``t`` uses the ``window`` returns strictly before ``t``;
+            until that many exist the position is 0 (not invested).
         max_fraction: Upper bound on the raw Kelly fraction.
+        freq: Periods per year, used to annualise the CAGR.
 
     Returns:
         ``KellyResult`` with the equity curve reflecting drawdown control.
+
+    Notes:
+        Before QuantLite 1.13 the first ``window`` periods were sized from the
+        Kelly estimate of the first ``window`` returns, which had not happened
+        yet, so day 0's size changed with later data. They are now 0. The CAGR
+        also assumed 252 periods a year; for 52 weekly returns with final
+        wealth 1.787 it reported 15.65 where 0.787 is right. Pass ``freq``.
     """
+    if freq < 1:
+        raise ValueError(f"freq must be a positive number of periods per year, got {freq}")
     arr = np.asarray(returns, dtype=float)
     arr = arr[~np.isnan(arr)]
     n = len(arr)
@@ -228,16 +256,13 @@ def kelly_with_drawdown_control(
     equity = np.ones(n + 1)
     kelly_fracs = np.zeros(n)
 
-    init_window = arr[:min(window, n)]
-    init_kelly = optimal_kelly_fraction(init_window, max_fraction=max_fraction)
-
     for i in range(n):
-        # Re-estimate Kelly
+        # Re-estimate Kelly from returns strictly before period i
         if i >= window:
             lookback = arr[i - window:i]
             raw_kelly = optimal_kelly_fraction(lookback, max_fraction=max_fraction)
         else:
-            raw_kelly = init_kelly
+            raw_kelly = 0.0  # fewer than `window` past returns: not invested
 
         f = raw_kelly * fraction_of_kelly
 
@@ -258,7 +283,7 @@ def kelly_with_drawdown_control(
     drawdowns = (np.insert(equity, 0, 1.0) - peaks) / peaks
     max_dd = float(np.min(drawdowns))
     final = float(equity[-1]) if len(equity) > 0 else 1.0
-    cagr = float(final ** (252.0 / max(n, 1)) - 1.0) if final > 0 else -1.0
+    cagr = float(final ** (freq / max(n, 1)) - 1.0) if final > 0 else -1.0
 
     return KellyResult(
         fraction=float(np.mean(kelly_fracs)),

@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from .core.types import ResultDict
+from .metrics import sharpe_ratio as _sharpe_ratio
 
 __all__ = [
     "fetch",
@@ -199,6 +200,14 @@ def construct_portfolio(
 
     Raises:
         ValueError: If *regime_aware* is True but *regimes* is None.
+
+    Notes:
+        Before QuantLite 1.13, ``method="min_variance"`` with
+        ``regime_aware=False`` clipped the negative weights of the
+        unconstrained solution to zero and renormalised, which is not the
+        long-only minimum-variance portfolio. On a four-asset example it gave
+        (0.863, 0, 0, 0.137) where the long-only optimum is
+        (0.823, 0, 0.040, 0.137). It now solves the long-only problem.
     """
     if regime_aware:
         if regimes is None:
@@ -214,16 +223,8 @@ def construct_portfolio(
     if method == "equal_weight":
         return {a: 1.0 / n for a in assets}
     elif method == "min_variance":
-        cov = returns_df.cov().values
-        try:
-            inv_cov = np.linalg.inv(cov)
-        except np.linalg.LinAlgError:
-            inv_cov = np.linalg.pinv(cov)
-        ones = np.ones(n)
-        w = inv_cov @ ones / (ones @ inv_cov @ ones)
-        w = np.maximum(w, 0)
-        w = w / w.sum()
-        return dict(zip(assets, w.tolist()))
+        from .portfolio.optimisation import min_variance_weights
+        return dict(min_variance_weights(returns_df, long_only=True).weights)
     elif method == "hrp":
         from .dependency.clustering import hrp_weights
         return dict(hrp_weights(returns_df))
@@ -245,7 +246,7 @@ class BacktestSummary(ResultDict):
             f"Over {n:,} periods{span}, rebalanced {rebalance}, the portfolio returned "
             f"{self['total_return']:+.1%} in total, {self['annualised_return']:+.1%} a year, with "
             f"volatility of {self['annualised_volatility']:.1%} a year and a worst fall of "
-            f"{-self['max_drawdown']:.1%}. Return over volatility: {self['sharpe_ratio']:.2f}."
+            f"{-self['max_drawdown']:.1%}. Sharpe ratio: {self['sharpe_ratio']:.2f}."
         )
 
 
@@ -292,7 +293,7 @@ def backtest(
         - ``"total_return"``: total percentage return.
         - ``"annualised_return"``: annualised return.
         - ``"annualised_volatility"``: annualised volatility.
-        - ``"sharpe_ratio"``: annualised return over annualised volatility.
+        - ``"sharpe_ratio"``: the Sharpe ratio, as ``metrics.sharpe_ratio`` computes it.
         - ``"max_drawdown"``: maximum drawdown.
         - ``"weights"``: the target weights.
         - ``"rebalance"``: the rebalance schedule used.
@@ -345,7 +346,7 @@ def backtest(
     n = len(port_returns)
     ann_ret = float((1.0 + total_ret) ** (252.0 / max(n, 1)) - 1.0)
     ann_vol = float(np.std(port_returns, ddof=1) * np.sqrt(252)) if n > 1 else 0.0
-    sharpe = ann_ret / ann_vol if ann_vol > 0 else 0.0
+    sharpe = _sharpe_ratio(port_returns) if ann_vol > 0 else 0.0
 
     peak = np.maximum(np.maximum.accumulate(equity), initial_capital)
     dd = (equity - peak) / np.where(peak > 0, peak, 1.0)
@@ -411,9 +412,9 @@ def tearsheet(
             regime_tearsheet,
         )
 
-        ts = regime_tearsheet(returns.values, regimes)
-        ts["attribution"] = regime_performance_attribution(returns.values, regimes)
-        ts["comparison_table"] = regime_comparison_table(returns.values, regimes)
+        ts = regime_tearsheet(returns, regimes)
+        ts["attribution"] = regime_performance_attribution(returns, regimes)
+        ts["comparison_table"] = regime_comparison_table(returns, regimes)
     else:
         equity = backtest_result["equity_curve"]
         ts = {

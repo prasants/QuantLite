@@ -31,27 +31,33 @@ def performance_summary(result: Any) -> pd.DataFrame:
         result: A ``BacktestResult`` from the backtesting engine.
 
     Returns:
-        Single-column DataFrame with metric names as the index.
+        Single-column DataFrame with metric names as the index. A metric
+        the backtest did not compute is NaN, not 0.
+
+    Notes:
+        Before QuantLite 1.13 a missing metric showed as 0: a 4-bar backtest
+        with a 10% drawdown reported Max Drawdown 0.0.
     """
     m = result.metrics
+    nan = float("nan")
     rows = {
-        "Initial Capital": m.get("initial_capital", 0),
-        "Final Value": m.get("final_value", 0),
-        "Total Return": m.get("total_return", 0),
-        "Annualised Return": m.get("annualised_return", 0),
-        "Annualised Volatility": m.get("annualised_volatility", 0),
-        "Sharpe Ratio": m.get("sharpe_ratio", 0),
-        "Sortino Ratio": m.get("sortino_ratio", 0),
-        "Calmar Ratio": m.get("calmar_ratio", 0),
-        "Max Drawdown": m.get("max_drawdown", 0),
-        "Max DD Duration": m.get("max_drawdown_duration", 0),
-        "VaR (95%)": m.get("var_95", 0),
-        "CVaR (95%)": m.get("cvar_95", 0),
-        "Omega Ratio": m.get("omega_ratio", 0),
-        "Tail Ratio": m.get("tail_ratio", 0),
-        "Skewness": m.get("skewness", 0),
-        "Kurtosis": m.get("kurtosis", 0),
-        "Total Trades": m.get("n_trades", 0),
+        "Initial Capital": m.get("initial_capital", nan),
+        "Final Value": m.get("final_value", nan),
+        "Total Return": m.get("total_return", nan),
+        "Annualised Return": m.get("annualised_return", nan),
+        "Annualised Volatility": m.get("annualised_volatility", nan),
+        "Sharpe Ratio": m.get("sharpe_ratio", nan),
+        "Sortino Ratio": m.get("sortino_ratio", nan),
+        "Calmar Ratio": m.get("calmar_ratio", nan),
+        "Max Drawdown": m.get("max_drawdown", nan),
+        "Max DD Duration": m.get("max_drawdown_duration", nan),
+        "VaR (95%)": m.get("var_95", nan),
+        "CVaR (95%)": m.get("cvar_95", nan),
+        "Omega Ratio": m.get("omega_ratio", nan),
+        "Tail Ratio": m.get("tail_ratio", nan),
+        "Skewness": m.get("skewness", nan),
+        "Kurtosis": m.get("kurtosis", nan),
+        "Total Trades": m.get("n_trades", nan),
     }
     return pd.DataFrame({"Value": rows})
 
@@ -65,11 +71,20 @@ def monthly_returns_table(result: Any) -> pd.DataFrame:
     Returns:
         DataFrame with years as rows (index) and months 1-12 as columns.
         Values are total returns for each month. Missing months are NaN.
+        The first month runs from the first value of the series.
+
+    Notes:
+        Before QuantLite 1.13 the first month was always NaN, because month
+        returns were changes between month-end values and the starting value
+        was ignored: a series from 100 to 130.5 over January showed NaN
+        where the return is 0.305.
     """
     pv = result.portfolio_value
     # Compute monthly returns from portfolio value
     monthly_pv = pv.resample("ME").last()
     monthly_rets = monthly_pv.pct_change()
+    if len(monthly_pv) > 0:
+        monthly_rets.iloc[0] = float(monthly_pv.iloc[0] / pv.iloc[0] - 1.0)
 
     # Build year x month table
     if len(monthly_rets) == 0:
@@ -109,16 +124,24 @@ def rolling_metrics(
 
     Returns:
         DataFrame with columns: rolling_sharpe, rolling_vol, rolling_drawdown.
+        Every column is NaN until a full window of real returns exists, which
+        is at position ``window``.
+
+    Notes:
+        Before QuantLite 1.13 the first observation's return was filled in as
+        0.0 and used, so with a window of 5 the volatility at position 4 came
+        from one invented zero and four real returns, and the rolling
+        drawdown read 0.0 before the first full window.
     """
     pv = result.portfolio_value
-    rets = pv.pct_change().fillna(0.0)
+    rets = pv.pct_change()
 
     rolling_vol = rets.rolling(window).std() * np.sqrt(freq)
     rolling_mean = rets.rolling(window).mean() * freq
     rolling_sharpe = rolling_mean / rolling_vol.replace(0, np.nan)
 
     # Rolling drawdown
-    rolling_dd = pd.Series(0.0, index=pv.index)
+    rolling_dd = pd.Series(np.nan, index=pv.index)
     for i in range(window, len(pv)):
         window_pv = pv.iloc[i - window:i + 1]
         peak = window_pv.cummax()
@@ -167,7 +190,8 @@ def trade_analysis(result: Any, prices: pd.DataFrame | None = None) -> TradeAnal
     Each trade that leaves a non-zero weight opens a position, held until
     the next trade in the same asset (or the end). Its profit is what that
     weight earned in the meantime, in the backtest's own accounting,
-    less the trade's cost. A position wins if that is positive.
+    less the cost of the trade that opened it and the cost of the trade
+    that closed it to zero weight. A position wins if that is positive.
 
     Args:
         result: A ``BacktestResult`` from the backtesting engine.
@@ -192,6 +216,11 @@ def trade_analysis(result: Any, prices: pd.DataFrame | None = None) -> TradeAnal
         sale as a loss: ``win_rate`` was the share of trades that bought.
         Without ``prices`` those numbers are still returned, with a
         warning, and will be removed.
+
+        Before QuantLite 1.13 the cost of a trade that closed a position was
+        charged to no position, so "net of costs" was wrong for round trips:
+        with a 1% fee and a 1.5% price rise, a round trip that lost 5.20
+        (1000 to 994.80) reported a win of 4.85.
     """
     trades = result.trades
     base: dict[str, Any] = {
@@ -256,11 +285,20 @@ def trade_analysis(result: Any, prices: pd.DataFrame | None = None) -> TradeAnal
     pnls: list[float] = []
     for asset, events in by_asset.items():
         events.sort()
+        open_pnl: float | None = None  # the position still open in this asset
         for idx, (i, k) in enumerate(events):
             if abs(float(trades[k]["new_weight"])) < 1e-12:
+                # A closing trade: its cost belongs to the position it closes.
+                if open_pnl is not None:
+                    pnls.append(open_pnl - costs[k])
+                    open_pnl = None
                 continue
+            if open_pnl is not None:
+                pnls.append(open_pnl)
             end = events[idx + 1][0] if idx + 1 < len(events) else len(value) - 1
-            pnls.append(float(earned[i + 1 : end + 1, col[asset]].sum()) - costs[k])
+            open_pnl = float(earned[i + 1 : end + 1, col[asset]].sum()) - costs[k]
+        if open_pnl is not None:
+            pnls.append(open_pnl)
 
     arr = np.asarray(pnls)
     wins, losses = arr[arr > 0], arr[arr < 0]
@@ -283,20 +321,33 @@ def regime_attribution(result: Any) -> pd.DataFrame:
 
     Returns:
         DataFrame indexed by regime label with columns: total_return,
-        mean_return, volatility, n_periods, pct_time.
+        mean_return, volatility, n_periods, pct_time. Only real returns are
+        used: the return of period ``t`` is attributed to the label of
+        period ``t``, so the first label, which has no return, is dropped
+        and ``pct_time`` is a share of the returns.
+
+    Raises:
+        ValueError: If the number of labels differs from the number of
+            portfolio values.
+
+    Notes:
+        Before QuantLite 1.13 the first period's return was invented as 0 and
+        counted: 8 values reported 8 periods where there are 7 returns. A
+        label array of the wrong length was trimmed silently.
     """
     if result.regime_labels is None:
         return pd.DataFrame()
 
     pv = result.portfolio_value
-    rets = pv.pct_change().fillna(0.0)
     labels = np.asarray(result.regime_labels)
 
-    if len(labels) != len(rets):
-        # Trim to match
-        min_len = min(len(labels), len(rets))
-        labels = labels[:min_len]
-        rets = rets.iloc[:min_len]
+    if len(labels) != len(pv):
+        raise ValueError(
+            f"regime_labels has {len(labels)} labels but the backtest has {len(pv)} values; "
+            "supply one label per period."
+        )
+    rets = pv.pct_change().iloc[1:]
+    labels = labels[1:]
 
     unique_regimes = sorted(set(labels))
     rows: list[dict[str, float]] = []

@@ -19,7 +19,8 @@ def test_backtest_partial_capital():
         prices, lambda idx, s: 1, initial_capital=10_000.0,
         partial_capital=True, capital_fraction=0.5,
     )
-    expected = 10365.0
+    # 50 shares at 100 (half the capital), held while the signal stays on: 5000 + 50 * 110.
+    expected = 10500.0
     assert abs(result["final_value"] - expected) < 1e-9
 
 

@@ -37,8 +37,12 @@ def regime_aware_weights(
     Args:
         returns_df: DataFrame of asset returns (assets as columns).
         regimes: Array of regime labels, same length as *returns_df*.
-        method: Weight method: ``"hrp"``, ``"min_variance"``, or
-            ``"equal_weight"``.
+        method: Weight method: ``"hrp"`` (Hierarchical Risk Parity, from
+            :func:`quantlite.portfolio.optimisation.hrp_weights`),
+            ``"min_variance"`` (long-only minimum variance, from
+            :func:`quantlite.portfolio.optimisation.min_variance_weights`),
+            or ``"equal_weight"``. The base weights are fitted on every
+            row of *returns_df*.
         defensive_tilt: Fraction by which to increase defensive asset
             weights during crisis (0.0 to 1.0).
         defensive_assets: Column names to treat as defensive. If ``None``,
@@ -46,10 +50,23 @@ def regime_aware_weights(
             "TLT", "bond", or "gold" (case-insensitive).
 
     Returns:
-        Dictionary mapping asset names to weights (summing to 1.0).
+        Dictionary mapping asset names to weights (summing to 1.0). No
+        weight is negative: the tilt is capped so that the offensive assets
+        lose at most all of their weight, and the defensive assets gain
+        what the offensive ones give up.
 
     Raises:
         ValueError: On unknown method or empty DataFrame.
+
+    Notes:
+        Before QuantLite 1.13 ``method="hrp"`` was inverse volatility, not
+        HRP: volatilities of 1% and 2% gave weights of 0.667 and 0.333,
+        where HRP gives 0.8 and 0.2. ``method="min_variance"`` clipped
+        negative weights to zero and renormalised, which is not the
+        long-only optimum: for correlations of 0.9, 0.1 and 0.5 it returned
+        variance 5.95e-5 against 5.50e-5 at the optimum. The defensive tilt
+        could also push an offensive weight below zero (three defensive
+        assets, one offensive, tilt 0.5 gave -0.125 for the offensive one).
     """
     if returns_df.empty:
         raise ValueError("returns_df must be non-empty")
@@ -58,32 +75,22 @@ def regime_aware_weights(
     assets = list(returns_df.columns)
     n = len(assets)
 
+    # Determine current regime
+    current_regime = reg[-1] if len(reg) > 0 else None
+
     # Compute base weights
     if method == "equal_weight":
         base_weights = {a: 1.0 / n for a in assets}
     elif method == "min_variance":
-        cov = returns_df.cov().values
-        try:
-            inv_cov = np.linalg.inv(cov)
-        except np.linalg.LinAlgError:
-            inv_cov = np.linalg.pinv(cov)
-        ones = np.ones(n)
-        w = inv_cov @ ones / (ones @ inv_cov @ ones)
-        w = np.maximum(w, 0)
-        w = w / w.sum()
-        base_weights = dict(zip(assets, w.tolist()))
+        from ..portfolio.optimisation import min_variance_weights
+
+        base_weights = dict(min_variance_weights(returns_df, long_only=True).weights)
     elif method == "hrp":
-        # Simple quasi-HRP: inverse volatility weighting with correlation adjustment
-        vols = returns_df.std().to_numpy(dtype=float)
-        vols = np.where(vols < 1e-10, 1e-10, vols)
-        inv_vol = 1.0 / vols
-        w = inv_vol / inv_vol.sum()
-        base_weights = dict(zip(assets, w.tolist()))
+        from ..portfolio.optimisation import hrp_weights
+
+        base_weights = dict(hrp_weights(returns_df).weights)
     else:
         raise ValueError(f"Unknown method: {method}. Use 'hrp', 'min_variance', or 'equal_weight'.")
-
-    # Determine current regime
-    current_regime = reg[-1] if len(reg) > 0 else None
 
     # Identify crisis regime (lowest mean return)
     unique_regimes = np.unique(reg)
@@ -111,7 +118,9 @@ def regime_aware_weights(
             for a in offensive_assets:
                 if a in base_weights:
                     ratio = len(defensive_assets) / max(len(offensive_assets), 1)
-                    base_weights[a] *= (1.0 - defensive_tilt * ratio)
+                    # Capped at zero: a large tilt empties the offensive
+                    # assets but never sells them short.
+                    base_weights[a] *= max(0.0, 1.0 - defensive_tilt * ratio)
 
             # Renormalise
             total = sum(base_weights.values())
@@ -230,14 +239,32 @@ def regime_filtered_backtest(
             the period at which the weights were chosen.
         - ``"lag"``: the lag used.
 
+    Raises:
+        ValueError: If ``lag`` is not 0 or 1, ``rebalance`` is not one of
+            the three options, or ``regimes`` and ``returns_df`` differ in
+            length.
+
     Notes:
         Before QuantLite 1.12 the weights chosen from a period's regime
         earned that same period's return. With labels that mark down
         days, that turned a buy-and-hold loss of 28% into a gain of
         4,011%. The default is now a one-period lag.
+
+        Before QuantLite 1.13, weekly and monthly rebalancing did not
+        record the period of the first observation, so the second one
+        rebalanced again; with ``lag=0`` the first period's return was
+        dropped (returns of 0.1 and 0.0, fully invested, gave 10,000 and
+        10,000 where 11,000 and 11,000 is right); and an unknown
+        ``rebalance`` such as ``"quarterly"`` was accepted and held the
+        first weights throughout. Periods are now keyed by (year, month)
+        and ISO (year, week), so a gap of a whole year cannot match.
     """
     if lag not in (0, 1):
         raise ValueError(f"lag must be 0 or 1, got {lag!r}.")
+    if rebalance not in ("daily", "weekly", "monthly"):
+        raise ValueError(
+            f"Unknown rebalance: {rebalance!r}. Use 'daily', 'weekly' or 'monthly'."
+        )
     reg = np.asarray(regimes)
     if len(reg) != len(returns_df):
         raise ValueError("regimes must have same length as returns_df")
@@ -248,8 +275,8 @@ def regime_filtered_backtest(
     portfolio_values = np.zeros(n)
     pv = initial_capital
     current_weights = None
-    last_rebalance_month = None
-    last_rebalance_week = None
+    last_rebalance_month: tuple[int, int] | None = None
+    last_rebalance_week: tuple[int, int] | None = None
     weights_history: list[Any] = []
     regime_returns: dict[str, float] = {str(r): 0.0 for r in np.unique(reg)}
 
@@ -263,26 +290,26 @@ def regime_filtered_backtest(
             pv *= (1.0 + period_return)
             regime_returns[str(current_regime)] += period_return
 
-        should_rebalance = False
+        should_rebalance = i == 0 or rebalance == "daily"
 
-        if i == 0 or rebalance == "daily":
-            should_rebalance = True
-        elif rebalance == "weekly":
-            if hasattr(returns_df.index, 'isocalendar'):
-                week = returns_df.index[i].isocalendar()[1]
-                if week != last_rebalance_week:
+        if rebalance == "weekly":
+            if isinstance(returns_df.index, pd.DatetimeIndex):
+                iso = returns_df.index[i].isocalendar()
+                week_key: tuple[int, int] | None = (int(iso[0]), int(iso[1]))
+                if week_key != last_rebalance_week:
                     should_rebalance = True
-                    last_rebalance_week = week
-            else:
-                should_rebalance = (i % 5 == 0)
+                last_rebalance_week = week_key
+            elif i % 5 == 0:
+                should_rebalance = True
         elif rebalance == "monthly":
-            if hasattr(returns_df.index, 'month'):
-                month = returns_df.index[i].month
-                if month != last_rebalance_month:
+            if isinstance(returns_df.index, pd.DatetimeIndex):
+                stamp = returns_df.index[i]
+                month_key: tuple[int, int] | None = (int(stamp.year), int(stamp.month))
+                if month_key != last_rebalance_month:
                     should_rebalance = True
-                    last_rebalance_month = month
-            else:
-                should_rebalance = (i % 21 == 0)
+                last_rebalance_month = month_key
+            elif i % 21 == 0:
+                should_rebalance = True
 
         if should_rebalance:
             w = weights_by_regime.get(current_regime)
@@ -292,7 +319,7 @@ def regime_filtered_backtest(
             current_weights = w
             weights_history.append((i, current_regime, dict(w)))
 
-        if lag == 0 and current_weights is not None and i > 0:
+        if lag == 0 and current_weights is not None:
             period_return = sum(current_weights.get(a, 0.0) * returns_df.iloc[i][a] for a in assets)
             pv *= (1.0 + period_return)
             regime_returns[str(current_regime)] += period_return

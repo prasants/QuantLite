@@ -4,6 +4,10 @@
 
 All optimisation functions return a `PortfolioWeights` dataclass with `weights`, `method`, `expected_return`, `expected_risk`, and `sharpe` attributes.
 
+`expected_return` is the compounded annual return `(1 + mean period return) ** freq - 1`. `expected_risk` is the annualised volatility, except for `mean_cvar_weights`, where it is the portfolio's CVaR at `alpha` per period (not annualised), as a negative number. `sharpe` is the Sharpe ratio of `quantlite.metrics.sharpe_ratio`: the mean period return less `risk_free_rate / freq`, over the standard deviation of the period return, times `sqrt(freq)`.
+
+*Changed in 1.13.* `sharpe` used to divide the compounded annual return by the volatility (0.9063 where 0.8563 is right on a three-asset test set). `mean_variance_weights` raises `ValueError`, stating the reachable range, when `target_return` cannot be reached; it used to return 100% in the best asset without a message. `black_litterman` raises `KeyError` for a view or confidence on an asset that is not in the data, and `ValueError` for a view without a confidence or a confidence without a view.
+
 ### Efficient Frontier
 
 Random portfolios coloured by Sharpe ratio, with minimum variance and maximum Sharpe portfolios highlighted. Individual assets are marked for reference:
@@ -135,14 +139,15 @@ Position sizing for a single strategy:
 ```python
 from quantlite.portfolio.optimisation import kelly_criterion, half_kelly
 
-# From return statistics
+# From a return series: the leverage that maximises log growth, found exactly.
+# method="continuous" gives mean / variance, the small-return approximation.
 kelly = kelly_criterion(returns_df["US_Equity"].values)
 hk = half_kelly(returns_df["US_Equity"].values)
 print(f"Full Kelly: {kelly:.2f}")
 print(f"Half Kelly: {hk:.2f}")
 
 # From win probability and win/loss ratio
-kelly_discrete = kelly_criterion([], win_prob=0.55, win_loss_ratio=1.5)
+kelly_discrete = kelly_criterion(win_prob=0.55, win_loss_ratio=1.5)
 print(f"Kelly (discrete): {kelly_discrete:.2f}")
 ```
 
@@ -151,6 +156,10 @@ Half-Kelly produces approximately 75% of the growth rate with significantly lowe
 ## Rebalancing Strategies (`quantlite.portfolio.rebalancing`)
 
 All strategies return a `RebalanceResult` with `portfolio_returns`, `weights_over_time`, `rebalance_dates`, `turnover`, and `n_rebalances`.
+
+The weights function is given the returns up to and including the period it decides on, and the weights it chooses earn from the next period. Every strategy takes keyword-only `lag` (default 1: weights chosen at the close of period `i` earn from period `i + 1`) and `initial_weights` (the weights held in period 0; without them period 0 is spent in cash). `lag=0` applies the weights to the same period and suits weights known in advance. `rebalance_dates` are the dates the new weights took effect.
+
+*Changed in 1.13.* The weights function used to see the return its weights then earned: a rule that picked the day's winner earned 0.28% a day where 0.08% a day is right. Calendar schedules are now built from calendar periods: one rebalance at the first observation and one at the first observation of each later week, month or quarter (the old loop added an extra rebalance at the second period, and split the week that spans a new year). An unknown `freq`, or an index that is not a `DatetimeIndex`, raises `ValueError`.
 
 ### Calendar Rebalancing
 
@@ -223,6 +232,15 @@ config = BacktestConfig(
     fee_per_trade_pct=0.001,       # 10bps per trade
 )
 ```
+
+How the engine keeps its books:
+
+- **Drift.** Between rebalances the holdings drift with prices. At a rebalance the trades are the gaps between the drifted weights and the new targets, and fees and slippage are charged on those gaps.
+- **Rebalancing.** `rebalance_freq` is `"daily"`, `"weekly"` (the first bar of each calendar week) or `"monthly"`; anything else raises.
+- **Annualising.** Set `periods_per_year` to the number of bars in a year (252 for daily bars, 52 weekly, 12 monthly). It is used for the annualised return, volatility, Sharpe, Sortino and Calmar.
+- **Costs in the returns.** The first period's return runs from the initial capital, so it carries the cost of the opening trades and the returns compound to the total return. Drawdown is measured from the initial capital.
+- **Slippage.** `"fixed"` and `"orderbook"` charge `spread_bps`. `"volume_impact"` charges `trade_value * impact_coeff * sqrt(trade_value / daily_volume)` and needs `daily_volume`.
+- **Whole shares.** With `fractional_shares=False` each position is a whole number of shares, sized on what is left after the costs of the trade, and the remainder stays in cash.
 
 ### Running a Backtest
 

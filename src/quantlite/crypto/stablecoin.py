@@ -70,12 +70,24 @@ _RESERVE_WEIGHTS = {
 }
 
 
+def _checked_prices(price_series, caller: str) -> np.ndarray:
+    """Return prices as floats, raising if any are NaN."""
+    prices = np.asarray(price_series, dtype=float)
+    n_nan = int(np.sum(np.isnan(prices)))
+    if n_nan:
+        raise ValueError(
+            f"{caller}: price_series contains {n_nan} NaN value(s); drop or fill "
+            "them before calling."
+        )
+    return prices
+
+
 def depeg_probability(price_series, threshold=0.005):
     """Estimate the probability of a peg breach using historical deviations.
 
     Computes the fraction of observations where the absolute deviation
     from 1.0 exceeds the given threshold, plus a parametric estimate
-    using fitted normal distribution on deviations.
+    using a normal distribution fitted to the signed deviations.
 
     Parameters
     ----------
@@ -89,31 +101,50 @@ def depeg_probability(price_series, threshold=0.005):
     dict
         Dictionary with keys:
         - empirical_prob: fraction of observations exceeding threshold
-        - parametric_prob: probability from fitted normal distribution
+        - parametric_prob: two-sided probability P(|deviation| > threshold)
+          under a normal fitted to the signed deviations
         - n_breaches: count of threshold breaches
         - n_observations: total observations
         - mean_deviation: mean absolute deviation from peg
         - max_deviation: maximum absolute deviation from peg
         - risk_rating: qualitative risk rating
+
+    Raises
+    ------
+    ValueError
+        If the series contains NaN.
+
+    Notes
+    -----
+    Before QuantLite 1.13 the parametric probability fitted a normal to the
+    absolute deviations and returned about half the true tail: 0.0233 where
+    0.0455 is right for a threshold two standard deviations from the mean.
+    A constant series at 0.99 returned 0.0 and now returns 1.0 for a
+    threshold of 0.005. NaN prices were counted as no breach; they now
+    raise.
     """
-    prices = np.asarray(price_series, dtype=float)
-    deviations = np.abs(prices - 1.0)
+    prices = _checked_prices(price_series, "depeg_probability")
+    signed = prices - 1.0
+    deviations = np.abs(signed)
 
     n_obs = len(deviations)
     n_breaches = int(np.sum(deviations > threshold))
     empirical_prob = n_breaches / n_obs if n_obs > 0 else 0.0
 
     mean_dev = float(np.mean(deviations))
-    std_dev = float(np.std(deviations))
     max_dev = float(np.max(deviations))
 
-    # Parametric estimate using half-normal approximation
-    if std_dev > 0:
+    # Parametric estimate: normal fitted to the signed deviations, two-sided tail.
+    if n_obs > 0 and np.ptp(signed) == 0:
+        parametric_prob = 1.0 if abs(float(signed[0])) > threshold else 0.0
+    elif n_obs > 1:
         from scipy import stats
 
-        # Use the distribution of absolute deviations
-        z_score = (threshold - mean_dev) / std_dev
-        parametric_prob = float(1.0 - stats.norm.cdf(z_score))
+        mu = float(np.mean(signed))
+        sigma = float(np.std(signed, ddof=1))
+        parametric_prob = float(
+            stats.norm.sf((threshold - mu) / sigma) + stats.norm.cdf((-threshold - mu) / sigma)
+        )
     else:
         parametric_prob = 0.0
 
@@ -163,8 +194,14 @@ def peg_deviation_tracker(price_series, peg=1.0):
         - excursions: list of dicts describing each excursion period
         - longest_excursion: duration of longest excursion (in periods)
         - pct_time_off_peg: percentage of time deviation > 0.001
+
+    Raises
+    ------
+    ValueError
+        If the series contains NaN (before QuantLite 1.13 a NaN counted as
+        on peg and silently ended an excursion).
     """
-    prices = np.asarray(price_series, dtype=float)
+    prices = _checked_prices(price_series, "peg_deviation_tracker")
     deviations = prices - peg
     abs_devs = np.abs(deviations)
 
@@ -244,8 +281,14 @@ def depeg_recovery_time(price_series, threshold=0.005, peg=1.0):
         - max_recovery_time: longest recovery time
         - unrecovered: number of events that never recovered
         - total_events: total depeg events detected
+
+    Raises
+    ------
+    ValueError
+        If the series contains NaN (before QuantLite 1.13 a NaN ended a
+        depeg as if the price had recovered).
     """
-    prices = np.asarray(price_series, dtype=float)
+    prices = _checked_prices(price_series, "depeg_recovery_time")
     abs_devs = np.abs(prices - peg)
     depegged = abs_devs > threshold
 
@@ -320,14 +363,34 @@ def reserve_risk_score(reserve_composition):
         - rating: qualitative rating (excellent, good, fair, poor, critical)
         - breakdown: dict of asset type contributions to score
         - total_allocation: sum of input allocations
-        - warnings: list of risk warnings
+        - warnings: list of risk warnings, including one for each
+          unrecognised reserve type naming what it was scored as
+
+    Notes
+    -----
+    Keys are matched case-insensitively and lower-cased once, so the weights
+    and the warnings agree. Before QuantLite 1.13 ``{"Crypto": 60, "Cash": 40}``
+    missed the crypto warning and raised a spurious cash warning. The keys of
+    ``breakdown`` are now the lower-cased names.
     """
-    total_alloc = sum(reserve_composition.values())
+    # Normalise the keys once; weights and warnings both use the normalised keys.
+    composition: dict[str, float] = {}
+    for asset_type, pct in reserve_composition.items():
+        key = asset_type.lower()
+        composition[key] = composition.get(key, 0.0) + pct
+
+    total_alloc = sum(composition.values())
     breakdown = {}
     weighted_sum = 0.0
+    warnings = []
 
-    for asset_type, pct in reserve_composition.items():
-        weight = _RESERVE_WEIGHTS.get(asset_type.lower(), 0.15)
+    for asset_type, pct in composition.items():
+        if asset_type not in _RESERVE_WEIGHTS:
+            warnings.append(
+                f"Unrecognised reserve type '{asset_type}' scored as 'other' "
+                f"(weight {_RESERVE_WEIGHTS['other']})"
+            )
+        weight = _RESERVE_WEIGHTS.get(asset_type, _RESERVE_WEIGHTS["other"])
         contribution = weight * (pct / 100.0) if total_alloc > 0 else 0.0
         weighted_sum += contribution
         breakdown[asset_type] = {
@@ -344,11 +407,9 @@ def reserve_risk_score(reserve_composition):
 
     score = float(np.clip(score, 0.0, 1.0))
 
-    # Warnings
-    warnings = []
-    crypto_pct = reserve_composition.get("crypto", 0)
-    other_pct = reserve_composition.get("other", 0)
-    cash_pct = reserve_composition.get("cash", 0) + reserve_composition.get("treasuries", 0)
+    crypto_pct = composition.get("crypto", 0)
+    other_pct = composition.get("other", 0)
+    cash_pct = composition.get("cash", 0) + composition.get("treasuries", 0)
 
     if crypto_pct > 20:
         warnings.append("Crypto allocation exceeds 20%: high volatility risk")

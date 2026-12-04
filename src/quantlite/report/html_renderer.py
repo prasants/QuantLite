@@ -7,6 +7,8 @@ minimal decoration, high data-ink ratio, and purposeful colour usage.
 
 from __future__ import annotations
 
+import html
+
 __all__ = ["render_html"]
 
 _CSS = """
@@ -118,11 +120,18 @@ def render_html(
         commentary: Optional commentary paragraph.
 
     Returns:
-        Complete HTML document as a string.
+        Complete HTML document as a string. The title and commentary are
+        HTML-escaped; the section fragments are inserted as given.
+
+    Notes:
+        Before QuantLite 1.13 the title and commentary were inserted
+        unescaped, so a title such as ``A <b>`` or a commentary containing
+        ``<script>`` became markup in the report.
     """
+    title = html.escape(title)
     commentary_html = ""
     if commentary:
-        commentary_html = f'<div class="commentary">{commentary}</div>'
+        commentary_html = f'<div class="commentary">{html.escape(commentary)}</div>'
 
     sections_html = "\n".join(sections)
 

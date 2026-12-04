@@ -35,7 +35,15 @@ from typing import Any
 
 import pandas as pd
 
-from ..data.base import DataMetadata, DataSource, attach_metadata, standardise_dataframe
+from ..data.base import (
+    DataMetadata,
+    DataSource,
+    attach_metadata,
+    parse_period,
+    reject_unknown_options,
+    restrict_window,
+    standardise_dataframe,
+)
 from ..data.registry import register_source
 
 __all__ = ["available", "describe", "load"]
@@ -153,19 +161,8 @@ def load(name: str, *, returns: bool = False) -> pd.Series | pd.DataFrame:
     return frame
 
 
-def _parse_period(period: str | None) -> pd.Timedelta | None:
-    if period is None:
-        return None
-    text = period.strip().lower()
-    units = {"y": 365, "mo": 30, "d": 1}
-    for suffix, days in units.items():
-        if text.endswith(suffix):
-            try:
-                count = float(text[: -len(suffix)])
-            except ValueError:
-                break
-            return pd.Timedelta(days=count * days)
-    raise ValueError(f"Unrecognised period {period!r}; use forms like '5y', '6mo', '90d'.")
+_parse_period = parse_period
+_OPTIONS = ("period", "start", "end", "interval")
 
 
 @register_source("datasets")
@@ -177,10 +174,47 @@ class DatasetsSource(DataSource):
     asset names and the real series names. Rate series come back with
     their level in the ``close`` column; treat percentage changes of a
     yield with the suspicion they deserve.
+
+    Options: ``period`` (such as ``"5y"``, the last five years of the
+    series), ``start`` and ``end`` (inclusive dates), and ``interval``
+    (only ``"1d"``, which is what the data is). Any other option raises
+    ``TypeError``.
     """
 
     def fetch(self, symbol: str, **kwargs: Any) -> pd.DataFrame:
-        period = _parse_period(kwargs.get("period"))
+        """Return a bundled series as a one-column ``close`` frame.
+
+        Args:
+            symbol: A synthetic asset (``"equity"``, ``"gold"``, ``"bonds"``,
+                ``"crypto"``) or a real series (``"dgs10"``, ``"dgs2"``,
+                ``"dff"``, ``"dtwexbgs"``).
+            **kwargs: ``period``, ``start``, ``end`` and ``interval`` as above.
+
+        Returns:
+            Standardised frame on a UTC index with metadata attached.
+
+        Raises:
+            ValueError: If the symbol is unknown or a panel name, a period
+                or date cannot be read, ``interval`` is not ``"1d"``, or the
+                window holds no rows.
+            TypeError: If an option is not one of those above.
+
+        Notes:
+            Before QuantLite 1.13 ``start``, ``end`` and ``interval`` were
+            accepted and ignored: ``start="2020-01-01"`` returned all 2,520
+            rows from 2016.
+        """
+        period = kwargs.pop("period", None)
+        start = kwargs.pop("start", None)
+        end = kwargs.pop("end", None)
+        interval = kwargs.pop("interval", "1d")
+        reject_unknown_options("DatasetsSource.fetch", kwargs, _OPTIONS)
+        if interval != "1d":
+            raise ValueError(
+                f"The bundled datasets are daily; interval={interval!r} is not available. "
+                "Use interval='1d'."
+            )
+        parse_period(period)
         if symbol in _PANEL_COLUMNS:
             panel = _read(_CATALOGUE["four_assets"])
             df = panel[[symbol]].rename(columns={symbol: "close"})
@@ -191,9 +225,8 @@ class DatasetsSource(DataSource):
                 raise ValueError(f"{symbol!r} is a panel; fetch its columns by name instead.")
             df = _read(entry)["value"].astype(float).to_frame(name="close")
             kind = "real"
-        if period is not None:
-            df = df[df.index >= df.index[-1] - period]
         df = standardise_dataframe(df)
+        df = restrict_window(df, start=start, end=end, period=period, label=symbol)
         meta = DataMetadata(
             source="datasets", symbol=symbol, frequency="1d",
             extra={"kind": kind, "citation": _entry(symbol).source if kind == "real"

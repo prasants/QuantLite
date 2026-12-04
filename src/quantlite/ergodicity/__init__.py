@@ -96,15 +96,17 @@ def ergodicity_gap(returns: ArrayLike) -> float:
 
 
 def kelly_fraction(returns: ArrayLike, risk_free: float = 0.0) -> float:
-    """Compute the optimal Kelly fraction for geometric growth.
+    """Compute the Kelly fraction: the leverage that maximises log growth.
 
-    The Kelly criterion maximises the expected logarithmic growth rate:
+    The Kelly criterion (Kelly, 1956) maximises the expected logarithmic
+    growth rate of wealth over the sample:
 
         f* = argmax_f  E[log(1 + f * (r - r_f))]
 
-    Uses ``scipy.optimize.minimize_scalar`` with bounded search on
-    [-0.5, 3.0].  Falls back to Brent-bounded optimisation if the
-    primary solve fails.
+    The search covers every leverage at which wealth stays positive in
+    every period of the sample: from ``-1 / max(r - r_f)`` to
+    ``1 / -min(r - r_f)``. Log growth is concave on that interval, so the
+    maximum is unique.
 
     Parameters
     ----------
@@ -116,39 +118,40 @@ def kelly_fraction(returns: ArrayLike, risk_free: float = 0.0) -> float:
     Returns
     -------
     float
-        Optimal fraction of capital to deploy. Can be < 0 (short)
-        or > 1 (leveraged).
+        Optimal fraction of capital to deploy. Can be < 0 (short) or > 1
+        (leveraged). ``inf`` if no period loses and the mean is positive,
+        ``-inf`` if no period gains and the mean is negative: the sample
+        then sets no limit. 0.0 if every excess return is zero.
+
+    Notes
+    -----
+    Before QuantLite 1.13 the search stopped at 3.0 (and at -0.5), and a
+    result on that edge was returned as though it were the optimum: a
+    low-volatility asset whose growth-optimal leverage is 19 reported 3.
     """
     from scipy.optimize import minimize_scalar
 
     r = _to_array(returns)
     excess = r - risk_free
+    if not np.any(excess != 0):
+        return 0.0
+    worst, best = float(np.min(excess)), float(np.max(excess))
+    if worst >= 0:
+        return math.inf
+    if best <= 0:
+        return -math.inf
+    # Wealth stays positive strictly inside (lower, upper).
+    lower, upper = -1.0 / best, -1.0 / worst
+    margin = 1e-9 * (upper - lower)
 
     def neg_expected_log_growth(f: float) -> float:
-        portfolio = 1.0 + f * excess
-        if np.any(portfolio <= 0):
-            return 1e10  # infeasible
-        return -float(np.mean(np.log(portfolio)))
-
-    bounds = (-0.5, 3.0)
+        return -float(np.mean(np.log1p(f * excess)))
 
     result = minimize_scalar(
-        neg_expected_log_growth, bounds=bounds, method="bounded",
-        options={"xatol": 1e-8, "maxiter": 500},
+        neg_expected_log_growth, bounds=(lower + margin, upper - margin), method="bounded",
+        options={"xatol": 1e-10 * max(1.0, upper - lower), "maxiter": 1000},
     )
-
-    if result.success:
-        return float(round(result.x, 4))
-
-    # Fallback: try again with Brent in the same interval
-    result2 = minimize_scalar(
-        neg_expected_log_growth, bracket=(-0.5, 0.5, 3.0), method="brent",
-    )
-    if result2.success and bounds[0] <= result2.x <= bounds[1]:
-        return float(round(result2.x, 4))
-
-    # Last resort: return 0 (no bet)
-    return 0.0
+    return float(result.x)
 
 
 def leverage_effect(

@@ -270,14 +270,14 @@ class TestAllocationCharts:
 def comparison_results():
     from quantlite.benchmark.compare import run_comparison
 
-    return run_comparison(seed=42)
+    return run_comparison(seed=42, n_trials=3)
 
 
 @pytest.fixture(scope="module")
 def crisis_results():
     from quantlite.benchmark.tail_events import run_tail_event_analysis
 
-    return run_tail_event_analysis(seed=42)
+    return run_tail_event_analysis(seed=42, n_trials=3)
 
 
 @pytest.fixture(scope="module")

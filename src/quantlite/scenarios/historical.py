@@ -228,7 +228,10 @@ def _resolve(scenario: Any, name: str | None) -> HistoricalScenario:
         hint = f" Did you mean {matches[0]!r}?" if len(matches) == 1 else ""
         raise KeyError(f"no historical scenario {scenario!r}.{hint} Known: {sorted(HISTORICAL_SCENARIOS)}")
     if isinstance(scenario, (tuple, list)) and len(scenario) == 2:
-        start, end = (pd.Timestamp(x) for x in scenario)
+        first, last = (pd.Timestamp(x) for x in scenario)
+        if pd.isna(first) or pd.isna(last):
+            raise ValueError(f"a custom window needs two dates, got {scenario!r}.")
+        start, end = pd.Timestamp(first), pd.Timestamp(last)
         if not start < end:
             raise ValueError(f"a custom window needs start before end, got {start.date()} and {end.date()}.")
         label = name or f"{start.date()} to {end.date()}"
@@ -344,6 +347,34 @@ def _prepare(returns: Any, prices: bool = False) -> pd.DataFrame:
             "own dates before aligning them."
         )
     return frame
+
+
+def _first_price_dates(returns: Any) -> dict[str, pd.Timestamp]:
+    """The date of each asset's first price, for data given as prices.
+
+    The first return of an asset is dated after its first price, so an
+    asset priced on a window's start date has no return on or before it.
+    """
+    if isinstance(returns, dict):
+        series = {
+            str(k): _dated(_pick_series(str(k), v), repr(str(k))) for k, v in returns.items()
+        }
+        frame = pd.concat(series, axis=1, sort=True)
+    elif isinstance(returns, pd.Series):
+        name = str(returns.name) if returns.name is not None else "portfolio"
+        frame = _dated(returns.to_frame(name=name), "the data")
+    elif isinstance(returns, pd.DataFrame):
+        frame = returns.copy()
+        frame.columns = [str(c) for c in frame.columns]
+        frame = _dated(frame, "the data")
+    else:
+        return {}
+    out: dict[str, pd.Timestamp] = {}
+    for c in frame.columns:
+        first = frame[c].first_valid_index()
+        if first is not None:
+            out[str(c)] = pd.Timestamp(str(first)).normalize()
+    return out
 
 
 def _weights(frame: pd.DataFrame, weights: Any) -> pd.Series:
@@ -541,18 +572,24 @@ def replay(
         ScenarioReplay
 
     Raises:
-        ValueError: If the data does not cover the whole window, if the
-            values look like prices, on repeated dates, or when every
+        ValueError: If the data does not cover the whole window (with
+            ``prices=True``, an asset priced on the start date counts as
+            present), if the values look like prices, on repeated dates, or when every
             asset is missing.
     """
     sc = _resolve(scenario, name)
     if missing not in ("rescale", "cash", "raise"):
         raise ValueError(f"missing must be 'rescale', 'cash' or 'raise', got {missing!r}.")
     frame = _prepare(returns, prices)
+    first_price = _first_price_dates(returns) if prices else {}
     start, end = sc.start_date, sc.end_date
     dates = pd.DatetimeIndex(frame.index).normalize()
-    if len(frame) == 0 or dates[0] > start or dates[-1] < end:
-        have = "no data" if len(frame) == 0 else f"data from {dates[0].date()} to {dates[-1].date()}"
+    data_start = min([dates[0], *first_price.values()]) if len(frame) else None
+    if len(frame) == 0 or data_start is None or data_start > start or dates[-1] < end:
+        have = (
+            "no data" if len(frame) == 0 or data_start is None
+            else f"data from {data_start.date()} to {dates[-1].date()}"
+        )
         raise ValueError(
             f"the {sc.name} runs from {start.date()} to {end.date()}, and you have {have}. "
             "A replay needs the whole window."
@@ -565,7 +602,12 @@ def replay(
     w = _weights(frame, weights)
     notes: list[str] = []
     has_history = frame.loc[before].notna().any()
-    absent = [c for c in frame.columns if not bool(has_history[c]) and w[c] != 0]
+    # With prices, an asset priced on or before the start date was held from the start,
+    # although its first return is dated after it.
+    priced = {c for c, d in first_price.items() if d <= start}
+    absent = [
+        c for c in frame.columns if not bool(has_history[c]) and c not in priced and w[c] != 0
+    ]
     if absent:
         if missing == "raise":
             raise ValueError(f"no data before the {sc.name} for {absent}.")
@@ -625,7 +667,8 @@ def replay(
     after = frame.loc[dates > end]
     after_growth = (1.0 + after.fillna(0.0)).cumprod() * growth.iloc[-1]
     after_value = pd.Series(after_growth.to_numpy() @ w.to_numpy() + cash, index=after.index)
-    full_path = pd.concat([pd.Series([1.0], index=[frame.index[before][-1]]), port, after_value])
+    anchor = frame.index[before][-1] if before.any() else start
+    full_path = pd.concat([pd.Series([1.0], index=[anchor]), port, after_value])
 
     recovery_days: int | None
     recovery_date: pd.Timestamp | None
@@ -791,15 +834,26 @@ def replay_all(
 
     Returns:
         ReplaySummary
+
+    Raises:
+        ValueError: If the weights do not fit the data (wrong length,
+            non-finite, or all zero).
+        KeyError: If the weights name an asset that is not in the data.
     """
     if missing not in ("skip", "rescale", "cash"):
         raise ValueError(f"missing must be 'skip', 'rescale' or 'cash', got {missing!r}.")
     frame = _prepare(returns, prices)
+    _weights(frame, weights)  # invalid weights are an error, not a reason to skip every crisis
     out: list[ScenarioReplay] = []
     skipped: dict[str, str] = {}
     for sc in _CATALOGUE:
         try:
-            out.append(replay(frame, sc, weights, missing="raise" if missing == "skip" else missing, freq=freq))
+            out.append(
+                replay(
+                    returns, sc, weights, prices=prices,
+                    missing="raise" if missing == "skip" else missing, freq=freq,
+                )
+            )
         except ValueError as exc:
             reason = str(exc)
             if missing == "skip" and reason.startswith("no data before"):

@@ -26,6 +26,12 @@ def _bad(n: int, seed: int = 5) -> np.ndarray:
     return rng.normal(-0.0010, 0.025, n)
 
 
+def _collapse(n: int, seed: int = 5) -> np.ndarray:
+    """A record losing 0.4% a day: far enough below `_good` to be beyond sampling error."""
+    rng = np.random.RandomState(seed)
+    return rng.normal(-0.0040, 0.012, n)
+
+
 def _monitor(**kw) -> Monitor:
     params = dict(
         cadence=Cadence.DAILY,
@@ -110,10 +116,22 @@ class TestDivergence:
         # Strong prior window, weak recent window of equal length: the
         # length-fair divergence signal should fire.
         m = _monitor(trailing_window=120)
-        returns = np.concatenate([_good(240), _bad(120)])
+        returns = np.concatenate([_good(240), _collapse(120)])
         alerts = m.observe(returns, as_of="2025-12-31")
         kinds = {a.kind for a in alerts}
         assert AlertKind.TRAILING_DIVERGENCE.value in kinds
+
+    def test_a_fall_within_sampling_error_needs_a_lower_confidence(self):
+        # `_good` to `_bad` is about 2.2 Sharpe points over 120 days, against a
+        # standard error of the gap near 2: within chance at 95% confidence, so
+        # the default stays quiet; with the test for chance off (0.5, the rule
+        # before 1.13) the same record alerts.
+        returns = np.concatenate([_good(240), _bad(120)])
+        quiet = _monitor(trailing_window=120).observe(returns, as_of="2025-12-31")
+        assert AlertKind.TRAILING_DIVERGENCE.value not in {a.kind for a in quiet}
+        loud = _monitor(trailing_window=120, divergence_confidence=0.5).observe(
+            returns, as_of="2025-12-31")
+        assert AlertKind.TRAILING_DIVERGENCE.value in {a.kind for a in loud}
 
     def test_no_divergence_for_consistent_record(self):
         # Two comparable strong windows: no length artifact, no false alarm.
@@ -170,7 +188,7 @@ class TestTransitionAlerts:
 
     def test_alerts_reference_triggering_snapshot(self):
         m = _monitor(trailing_window=120)
-        returns = np.concatenate([_good(600), _bad(120)])
+        returns = np.concatenate([_good(600), _collapse(120)])
         alerts = m.observe(returns, as_of="2025-12-31")
         assert alerts
         for a in alerts:

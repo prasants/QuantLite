@@ -76,7 +76,7 @@ parametric_tail_simulation(
     shape: float,
     scale: float,
     threshold: float,
-    n_body: int,
+    n_body: int | None,
     body_mean: float,
     body_std: float,
     n_scenarios: int = 10000,
@@ -86,7 +86,7 @@ parametric_tail_simulation(
 
 Simulate from explicit GPD parameters plus a normal body. Use this when you have a specific view on tail shape (e.g. from a previous GPD fit, or a regulatory requirement) rather than fitting from data.
 
-The body is drawn from `N(body_mean, body_std)`, truncated at `[-threshold, threshold]`. Returns beyond the threshold are drawn from a GPD.
+The body is drawn from `N(body_mean, body_std)` truncated to `[-threshold, threshold]`, so no probability piles up at the thresholds. Beyond each threshold the excess is a GPD draw. Each tail has the body normal's own probability: `P(N < -threshold)` on the left and `P(N > threshold)` on the right, with no floor.
 
 **Parameters:**
 
@@ -95,7 +95,7 @@ The body is drawn from `N(body_mean, body_std)`, truncated at `[-threshold, thre
 | `shape` | float | GPD shape parameter (xi). Positive values produce heavier tails |
 | `scale` | float | GPD scale parameter (sigma). Controls the spread of tail exceedances |
 | `threshold` | float | Tail threshold (positive, applied symmetrically) |
-| `n_body` | int | Approximate number of historical observations in the body (used to calibrate tail probability) |
+| `n_body` | int or None | Has no effect and will be removed. Pass `None`; any other value raises a `FutureWarning` |
 | `body_mean` | float | Mean of the normal body distribution |
 | `body_std` | float | Standard deviation of the normal body |
 | `n_scenarios` | int | Number of scenarios to generate (default 10,000) |
@@ -123,7 +123,7 @@ simulated = parametric_tail_simulation(
     shape=0.2,
     scale=0.005,
     threshold=0.02,
-    n_body=1000,
+    n_body=None,
     body_mean=0.0003,
     body_std=0.01,
     n_scenarios=10000,

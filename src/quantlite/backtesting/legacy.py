@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
 __all__ = ["legacy_run_backtest"]
@@ -42,6 +43,14 @@ def legacy_run_backtest(
 
     Raises:
         ValueError: If ``price_data`` is not a ``pd.Series``.
+
+    Notes:
+        A signal that stays the same holds the existing position; the
+        position is resized only when the signal changes. Before QuantLite
+        1.13 the target was sized from cash, so a constant buy signal sold on
+        the next bar (the cash left was under one share) and rebought on the
+        one after: positions of 100, 0, 95, 0, 91 where 100 on every bar is
+        right.
     """
     if not isinstance(price_data, pd.Series):
         raise ValueError("price_data must be a pd.Series")
@@ -62,13 +71,19 @@ def legacy_run_backtest(
             raw_signal = 0
 
         target_position = raw_signal
+        # Size a new position on what the account is worth, so a flip from
+        # long to short is sized on the proceeds of the position it closes.
+        equity = capital + current_shares * price
         desired_capital_for_position = (
-            capital * capital_fraction if partial_capital else capital
+            equity * capital_fraction if partial_capital else equity
         )
         desired_capital_for_position = max(desired_capital_for_position, 0.0)
 
         if target_position == 0:
             desired_shares = 0
+        elif target_position == np.sign(current_shares):
+            # The signal has not changed: hold what is held.
+            desired_shares = current_shares
         else:
             desired_shares = int(desired_capital_for_position // price) * target_position
 

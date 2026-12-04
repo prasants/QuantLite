@@ -18,6 +18,7 @@ import numpy as np
 from scipy import stats as sp_stats
 
 from ..core.types import ResultDict
+from ..forensics import min_track_record_length
 
 __all__ = [
     "TrialTracker",
@@ -231,42 +232,59 @@ def min_backtest_length(
     confidence: float = 0.95,
     skewness: float = 0.0,
     kurtosis: float = 3.0,
+    *,
+    periods_per_year: float | None = None,
 ) -> float:
     """Minimum backtest length to trust a given Sharpe ratio.
+
+    The number of observations before the Sharpe ratio is above zero at the
+    given confidence: :func:`quantlite.forensics.min_track_record_length`
+    against a benchmark of zero (Bailey and Lopez de Prado, 2012, eq. 13).
 
     Parameters
     ----------
     sharpe : float
-        Observed annualised Sharpe ratio.
+        Observed Sharpe ratio, per period unless ``periods_per_year`` is
+        given.
     confidence : float
         Desired confidence level (default 0.95).
     skewness : float
         Skewness of returns (default 0).
     kurtosis : float
         Kurtosis of returns (default 3, i.e. normal).
+    periods_per_year : float, optional
+        If given, ``sharpe`` is annualised and is converted to per period
+        (252 for daily, 52 weekly, 12 monthly).
 
     Returns
     -------
     float
-        Minimum number of observations needed.
+        Minimum number of observations needed. Divide by the periods per
+        year for years. ``inf`` for a negative Sharpe, which no length of
+        record shows to be above zero.
 
     Raises
     ------
     ValueError
         If sharpe is zero (cannot determine minimum length).
+
+    Notes
+    -----
+    Before QuantLite 1.13 this used excess kurtosis over 4 where the
+    formula has (kurtosis - 1) / 4, and omitted the leading 1, so it
+    disagreed with ``min_track_record_length``: at a per-period Sharpe of
+    1.0 on normal returns it returned 2.71 where 5.06 is right. Its
+    docstring also called the Sharpe annualised, though the formula is in
+    per-period units.
     """
     if abs(sharpe) < 1e-15:
         raise ValueError("sharpe must be non-zero.")
-
-    z_c = sp_stats.norm.ppf(confidence)
-    excess_kurt = kurtosis - 3.0
-    numerator = (
-        1.0
-        - skewness * sharpe
-        + (excess_kurt / 4.0) * sharpe ** 2
+    if sharpe < 0:
+        # A negative Sharpe is never shown to be above zero, however long.
+        return float("inf")
+    return min_track_record_length(
+        sharpe, 0.0, confidence, skewness, kurtosis, periods_per_year=periods_per_year
     )
-    n_min = numerator * (z_c / sharpe) ** 2
-    return max(float(n_min), 1.0)
 
 
 class WalkForwardResult(ResultDict):
@@ -302,8 +320,10 @@ def walk_forward_validate(
         1D array of asset returns.
     strategy_fn : callable
         Function that takes a training returns array and returns a float
-        or array of weights/signals for the test period. If a scalar is
-        returned, it is applied uniformly to the test window.
+        or array of weights/signals for the test period. A scalar is
+        applied to every period of the test window; an array must have one
+        entry per test period (``step`` entries) and is applied period by
+        period. Any other length raises ``ValueError``.
     window : int
         Training window size (number of observations).
     step : int
@@ -318,13 +338,26 @@ def walk_forward_validate(
 
         - ``folds``: list of per-fold dicts with train_start, train_end,
           test_start, test_end, test_return (the sum of the fold's
-          weighted returns), and weight.
+          weighted returns), weight (the mean weight) and weights (the
+          weight applied in each test period).
         - ``aggregate_return``: the sum of the folds' test returns.
         - ``compounded_return``: every test period's weighted return,
           compounded: the total return of following the strategy.
         - ``positive_folds``: folds with a positive test return.
         - ``n_folds``: number of folds evaluated.
         - ``mean_fold_return``: mean return per fold.
+
+    Raises
+    ------
+    ValueError
+        If ``strategy_fn`` returns an array whose length is not the test
+        window's.
+
+    Notes
+    -----
+    Before QuantLite 1.13 an array of weights was replaced by its mean: a
+    signal [1, 0, 0, 1] over test returns [0.1, 0.2, 0.3, 0.5] earned 0.55
+    where 0.6 is right.
     """
     ret = np.asarray(returns, dtype=float)
     n = len(ret)
@@ -340,10 +373,18 @@ def walk_forward_validate(
         train_ret = ret[train_start:train_end]
         test_ret = ret[test_start:test_end]
 
-        weight = strategy_fn(train_ret)
-        weight_scalar = float(np.mean(weight))
+        weight = np.asarray(strategy_fn(train_ret), dtype=float)
+        if weight.ndim == 0:
+            weights = np.full(len(test_ret), float(weight))
+        elif weight.ndim == 1 and len(weight) == len(test_ret):
+            weights = weight
+        else:
+            raise ValueError(
+                f"strategy_fn returned weights of shape {weight.shape} for a test window of "
+                f"{len(test_ret)} periods; return a scalar or one weight per test period."
+            )
 
-        fold_return = float(np.sum(test_ret * weight_scalar))
+        fold_return = float(np.sum(test_ret * weights))
 
         folds.append({
             "train_start": train_start,
@@ -351,7 +392,8 @@ def walk_forward_validate(
             "test_start": test_start,
             "test_end": test_end,
             "test_return": fold_return,
-            "weight": weight_scalar,
+            "weight": float(np.mean(weights)),
+            "weights": weights,
         })
 
         pos += step
@@ -360,7 +402,7 @@ def walk_forward_validate(
     mean_ret = agg / len(folds) if folds else 0.0
     growth = 1.0
     for f in folds:
-        growth *= float(np.prod(1.0 + ret[f["test_start"]:f["test_end"]] * f["weight"]))
+        growth *= float(np.prod(1.0 + ret[f["test_start"]:f["test_end"]] * f["weights"]))
 
     return WalkForwardResult(
         folds=folds,

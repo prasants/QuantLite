@@ -93,7 +93,15 @@ def volatility_targeting(
     """Scale exposure to target a specific annualised volatility.
 
     Computes rolling realised volatility and returns a scalar multiplier
-    that would bring portfolio volatility to the target level.
+    that would bring portfolio volatility to the target level. The
+    multiplier is capped at 3, so a calm period never levers more than
+    three times.
+
+    The volatility at ``t`` is measured on a window that ends with the
+    return at ``t``, so the multiplier at ``t`` uses information that is
+    only known at the close of ``t``. Lag it by one period (``.shift(1)``)
+    before applying it to the return of the next period or any later one;
+    applying it to the return at ``t`` itself looks ahead.
 
     Args:
         returns: Return series (periodic).
@@ -102,8 +110,9 @@ def volatility_targeting(
         freq: Periods per year for annualisation.
 
     Returns:
-        Exposure scalar per period. Values > 1 indicate levering up;
-        values < 1 indicate deleveraging.
+        Exposure scalar per period, at most 3. Values > 1 indicate levering
+        up; values < 1 indicate deleveraging. NaN until a full ``lookback``
+        window exists, and where the window's volatility is zero.
     """
     rolling_vol = returns.rolling(lookback).std() * np.sqrt(freq)
 

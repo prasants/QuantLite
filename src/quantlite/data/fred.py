@@ -28,8 +28,12 @@ class FREDSource(DataSource):
             **kwargs: Additional options:
                 - ``api_key`` (str): FRED API key. Falls back to
                   the ``FRED_API_KEY`` environment variable.
-                - ``start`` (str): Start date.
-                - ``end`` (str): End date.
+                - ``start`` (str): Start date. Sent to FRED as
+                  ``observation_start``.
+                - ``end`` (str): End date. Sent to FRED as
+                  ``observation_end``.
+
+                Any other option is forwarded to ``Fred.get_series``.
 
         Returns:
             DataFrame with a ``close`` column (the series values)
@@ -37,7 +41,15 @@ class FREDSource(DataSource):
 
         Raises:
             ImportError: If fredapi is not installed.
-            ValueError: If the series returns no data.
+            ValueError: If the series returns no data, or both ``start``
+                and ``observation_start`` (or ``end`` and
+                ``observation_end``) are given.
+
+        Notes:
+            Before QuantLite 1.13 ``start`` and ``end`` were passed to
+            ``Fred.get_series`` under those names, which it does not use, so
+            ``start="2024-01-03"`` returned every observation (4 rows where 3
+            were asked for).
         """
         try:
             from fredapi import Fred  # type: ignore[import-untyped]
@@ -51,6 +63,13 @@ class FREDSource(DataSource):
         if not api_key:
             msg = "FRED API key required. Set FRED_API_KEY env var or pass api_key="
             raise ValueError(msg)
+
+        for ours, theirs in (("start", "observation_start"), ("end", "observation_end")):
+            if ours in kwargs:
+                if theirs in kwargs:
+                    msg = f"Pass either {ours}= or {theirs}=, not both."
+                    raise ValueError(msg)
+                kwargs[theirs] = kwargs.pop(ours)
 
         fred = Fred(api_key=api_key)
         series = fred.get_series(symbol, **kwargs)

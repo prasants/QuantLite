@@ -36,6 +36,7 @@ def rolling_correlation(
 
     Returns:
         A pandas Series of rolling correlations (NaN for initial periods).
+        The index is positional (a ``RangeIndex``), even for a dated input.
     """
     sx = pd.Series(np.asarray(x, dtype=float))
     sy = pd.Series(np.asarray(y, dtype=float))
@@ -85,6 +86,13 @@ def stress_correlation(
     their returns changes measured correlation by itself, so compare it
     with calm periods through :func:`correlation_breakdown_test`, which
     accounts for that.
+
+    This is one of three quantities called stress correlation in
+    QuantLite. Here a period is stress when any asset is in its own tail.
+    ``DCCFit.stress_correlation`` (in ``quantlite.volatility.dcc``) uses the
+    worst 5% of days for the equal-weight portfolio, and
+    :func:`correlation_breakdown_test` splits on the worst 25% of the
+    portfolio.
 
     Args:
         returns_df: DataFrame with assets as columns.
@@ -172,6 +180,12 @@ def correlation_breakdown_test(
     markedly lower correlation than the calm ones. So the gap is compared
     with the gap the same selection produces in simulated data drawn from
     a normal distribution with the sample's own means and covariances.
+
+    This is one of three quantities called stress correlation in
+    QuantLite. Here stress days are the worst 25% of the equal-weight
+    portfolio by default. :func:`stress_correlation` uses periods when any
+    asset is in its own tail, and ``DCCFit.stress_correlation`` uses the
+    worst 5% of days for the portfolio.
 
     A significant positive excess says the assets move together in bad
     days more than a normal model with their overall correlation

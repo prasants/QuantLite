@@ -67,7 +67,7 @@ assert report.ok and report.firewall_clean
 ```
 
 The attestation carries its own SHA-256 `attestation_hash` over every field
-but the hash itself, following the same QLS-1.0 canonicalisation rules as
+but the hash itself, following the same canonicalisation rules as
 the score artifact (sorted keys, compact separators). It cannot be silently
 edited, and re-serialising the same facts yields the same hash.
 

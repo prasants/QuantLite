@@ -70,6 +70,8 @@ class BenchmarkReport:
                     "var_violations": r.var_violations,
                     "sharpe_ratios": r.sharpe_ratios,
                     "computation_times": r.computation_times,
+                    "coverage": r.coverage,
+                    "n_trials": r.n_trials,
                 }
                 for r in self.comparison_results
             ],
@@ -85,6 +87,11 @@ class BenchmarkReport:
                     "evt_violation_rate": r.evt_violation_rate,
                     "gaussian_pass": r.gaussian_pass,
                     "evt_pass": r.evt_pass,
+                    "alpha": r.alpha,
+                    "n_trials": r.n_trials,
+                    "historical_var": r.historical_var,
+                    "historical_violation_rate": r.historical_violation_rate,
+                    "coverage": r.coverage,
                 }
                 for r in self.crisis_results
             ],
@@ -119,29 +126,31 @@ def _build_summary(report: BenchmarkReport) -> list[dict[str, Any]]:
     """
     rows = []
 
-    # VaR accuracy summary
+    # VaR accuracy summary: one row per dataset, method and level, from the coverage rows
     for cr in report.comparison_results:
-        for method, rate in cr.var_violations.items():
+        for cov in cr.coverage:
+            ratio = cov["breach_ratio"]
             rows.append({
                 "category": "VaR Accuracy",
                 "dataset": cr.dataset,
-                "method": method,
-                "metric": "violation_rate",
-                "value": rate,
-                "baseline": 0.05,
-                "improvement_pct": (0.05 - abs(rate - 0.05)) / 0.05 * 100
-                if rate != 0.05 else 0.0,
+                "method": cov["method"],
+                "metric": "breach_ratio",
+                "value": ratio,
+                "baseline": 1.0,
+                "alpha": cov["alpha"],
+                "improvement_pct": (1.0 - abs(ratio - 1.0)) * 100,
             })
 
-    # Crisis performance summary
+    # Crisis performance summary: one row per crisis at the result's alpha
     for crisis in report.crisis_results:
         rows.append({
             "category": "Crisis Performance",
             "dataset": crisis.crisis_key,
-            "method": "Gaussian VaR",
+            "method": "QuantLite EVT VaR",
             "metric": "violation_rate",
-            "value": crisis.gaussian_violation_rate,
-            "baseline": crisis.evt_violation_rate,
+            "value": crisis.evt_violation_rate,
+            "baseline": crisis.gaussian_violation_rate,
+            "alpha": crisis.alpha,
             "improvement_pct": (
                 (crisis.gaussian_violation_rate - crisis.evt_violation_rate)
                 / max(crisis.gaussian_violation_rate, 1e-10) * 100
@@ -169,6 +178,8 @@ def run_benchmarks(
     sizes: Sequence[int] | None = None,
     output_path: str | None = None,
     seed: int = 42,
+    *,
+    n_trials: int = 200,
 ) -> BenchmarkReport:
     """Run all benchmarks and produce a consolidated report.
 
@@ -179,21 +190,52 @@ def run_benchmarks(
         sizes: Data sizes for speed benchmarks.
         output_path: If provided, save JSON report to this path.
         seed: Random seed for reproducibility.
+        n_trials: Independent simulations per dataset and per crisis in the
+            comparison and tail event suites.
 
     Returns:
         A ``BenchmarkReport`` with all results.
+
+    Raises:
+        ValueError: If ``include`` holds a name that is not one of the options.
+
+    Notes:
+        Before QuantLite 1.13 the VaR accuracy ``improvement_pct`` was 0.0
+        when the violation rate was exactly the expected 5%, the best
+        possible case; it is now 100.0. In the crisis rows ``value`` held the
+        Gaussian violation rate and ``baseline`` the EVT rate under the
+        method name "Gaussian VaR". The row is now the QuantLite EVT VaR
+        (``value``) against the Gaussian VaR (``baseline``), and
+        ``improvement_pct`` is unchanged.
+
+        Before QuantLite 1.13 the "VaR Accuracy" rows had ``metric``
+        "violation_rate", one row per method (including the multi-asset
+        methods) at one level, with ``baseline`` 0.05. They are now one row
+        per dataset, method and level from the coverage rows, with ``metric``
+        "breach_ratio", ``value`` the violation rate over alpha, ``baseline``
+        1.0 and a new key ``alpha``. ``improvement_pct`` is
+        ``(1 - abs(ratio - 1)) * 100``, the same score in ratio terms (100
+        when the rate is exactly the stated one). A 6% violation rate at a
+        5% level was ``value`` 0.06 and is now ``value`` 1.2. The multi-asset
+        methods have no coverage rows and so no VaR Accuracy rows. Crisis
+        rows gain the key ``alpha``, and the default crisis level is now
+        0.001 (see ``run_tail_event_analysis``).
     """
+    valid = ("comparison", "tail_events", "speed")
     if include is None:
-        include = ["comparison", "tail_events", "speed"]
+        include = list(valid)
+    unknown = [name for name in include if name not in valid]
+    if unknown:
+        raise ValueError(f"Unknown benchmark suite(s) {unknown}. Choose from {list(valid)}.")
 
     report = BenchmarkReport()
     t0 = time.perf_counter()
 
     if "comparison" in include:
-        report.comparison_results = run_comparison(seed=seed)
+        report.comparison_results = run_comparison(seed=seed, n_trials=n_trials)
 
     if "tail_events" in include:
-        report.crisis_results = run_tail_event_analysis(seed=seed)
+        report.crisis_results = run_tail_event_analysis(seed=seed, n_trials=n_trials)
 
     if "speed" in include:
         report.speed_results = run_speed_benchmarks(sizes=sizes, seed=seed)

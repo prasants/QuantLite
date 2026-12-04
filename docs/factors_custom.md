@@ -131,7 +131,7 @@ factor_portfolio(
 ) -> dict
 ```
 
-Sorts assets into quantiles by factor value and computes per-quantile returns plus the long-short spread.
+Sorts assets into quantiles by factor value and computes per-quantile returns plus the long-short spread. Raises `ValueError` when there are fewer assets than quantiles.
 
 **Parameters:**
 

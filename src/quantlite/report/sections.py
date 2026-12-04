@@ -8,6 +8,7 @@ principles: minimal chartjunk, high data-ink ratio, and purposeful colour.
 from __future__ import annotations
 
 import base64
+import calendar
 import io
 from typing import Any
 
@@ -47,6 +48,23 @@ def _returns_from_portfolio(portfolio_value: pd.Series) -> np.ndarray:
     if len(vals) < 2:
         return np.array([], dtype=float)
     return np.asarray(vals[1:] / vals[:-1] - 1)
+
+
+def _check_freq(freq: int) -> None:
+    """Raise ValueError unless ``freq`` is a positive number of periods per year."""
+    if freq < 1:
+        raise ValueError(
+            f"freq must be a positive number of periods per year (252 for daily, 12 for "
+            f"monthly), got {freq}"
+        )
+
+
+def _freq_note(freq: int) -> str:
+    """HTML note stating how many periods per year the annualised figures use."""
+    return (
+        f'<p class="annualisation-note" style="color:#888;font-size:12px;">'
+        f"Annualised figures use {freq} periods per year.</p>"
+    )
 
 
 def _fmt_pct(value: float) -> str:
@@ -114,26 +132,40 @@ def _make_chart_img(fig: Any) -> str:
 def executive_summary_section(
     portfolio_value: pd.Series,
     title: str = "Executive Summary",
+    *,
+    freq: int = 252,
 ) -> str:
     """Generate the executive summary section with key performance metrics.
 
     Args:
         portfolio_value: Time series of portfolio values.
         title: Section heading.
+        freq: Periods per year of the data (252 for daily, 12 for
+            monthly). Used for every annualised figure, and stated beside
+            them in the HTML.
 
     Returns:
         HTML string for the executive summary section.
+
+    Raises:
+        ValueError: If ``freq`` is less than 1.
+
+    Notes:
+        Before QuantLite 1.13 the section always annualised with 252
+        periods per year. On monthly data the annualised volatility printed
+        was 60.41% where 13.18% is right.
     """
+    _check_freq(freq)
     returns = _returns_from_portfolio(portfolio_value)
     if len(returns) == 0:
         return f"<h2>{title}</h2><p>Insufficient data for metrics.</p>"
 
     total_ret = float((1 + returns).prod() - 1)
-    ann_ret = annualised_return(returns)
-    ann_vol = annualised_volatility(returns)
-    sr = sharpe_ratio(returns)
-    sort_r = sortino_ratio(returns)
-    cal_r = calmar_ratio(returns)
+    ann_ret = annualised_return(returns, freq=freq)
+    ann_vol = annualised_volatility(returns, freq=freq)
+    sr = sharpe_ratio(returns, freq=freq)
+    sort_r = sortino_ratio(returns, freq=freq)
+    cal_r = calmar_ratio(returns, freq=freq)
     mdd = max_drawdown(returns)
     var_95 = value_at_risk(returns, alpha=0.05)
     cvar_95 = cvar(returns, alpha=0.05)
@@ -162,6 +194,7 @@ def executive_summary_section(
 {table_rows}
 </tbody>
 </table>
+{_freq_note(freq)}
 </div>"""
 
 
@@ -337,36 +370,48 @@ def monthly_returns_section(
 ) -> str:
     """Generate a monthly returns heatmap section.
 
+    Each cell is the return over one calendar month, labelled with that
+    month and its year: the period returns dated in the month, compounded.
+    The first month counts from the first value of the series, so a first
+    month that starts part way through is included and the cells compound
+    to the total return the summary prints. At least two calendar months
+    are needed.
+
     Args:
         portfolio_value: Time series of portfolio values with a DatetimeIndex.
         title: Section heading.
 
     Returns:
         HTML string for the monthly returns section.
+
+    Notes:
+        Before QuantLite 1.13 the columns were headed Jan, Feb, ... by
+        position, so a series running April to August was headed January
+        to May, and the first month was dropped, so the cells did not
+        compound to the total return: with 10% in each of three months the
+        cells compounded to 21.0% where the total was 33.1%.
     """
     import matplotlib.pyplot as plt
 
     if not isinstance(portfolio_value.index, pd.DatetimeIndex):
         return f'<div class="section" id="monthly"><h2>{title}</h2><p>DatetimeIndex required for monthly returns.</p></div>'
 
-    # Resample to monthly returns
-    monthly = portfolio_value.resample("ME").last().pct_change().dropna()
-    if len(monthly) == 0:
+    period_returns = portfolio_value.astype(float).pct_change().iloc[1:]
+    idx = pd.DatetimeIndex(period_returns.index)
+    month_keys = idx.year * 100 + idx.month
+    if len(period_returns) == 0 or len(np.unique(month_keys)) < 2:
         return f'<div class="section" id="monthly"><h2>{title}</h2><p>Insufficient data.</p></div>'
 
-    # Build pivot table
+    compounded = (1.0 + period_returns).groupby([idx.year, idx.month]).prod() - 1.0
     monthly_df = pd.DataFrame({
-        "year": pd.DatetimeIndex(monthly.index).year,
-        "month": pd.DatetimeIndex(monthly.index).month,
-        "return": monthly.values,
+        "year": compounded.index.get_level_values(0),
+        "month": compounded.index.get_level_values(1),
+        "return": compounded.to_numpy(),
     })
     pivot = monthly_df.pivot_table(
         index="year", columns="month", values="return", aggfunc="first"
     )
-    pivot.columns = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ][:len(pivot.columns)]
+    pivot.columns = [calendar.month_abbr[int(m)] for m in pivot.columns]
 
     fig, ax = plt.subplots(figsize=(10, max(2, len(pivot) * 0.5)))
     data = pivot.values * 100
@@ -401,6 +446,8 @@ def rolling_section(
     portfolio_value: pd.Series,
     window: int = 63,
     title: str = "Rolling Statistics",
+    *,
+    freq: int = 252,
 ) -> str:
     """Generate rolling statistics section (Sharpe, volatility).
 
@@ -408,11 +455,24 @@ def rolling_section(
         portfolio_value: Time series of portfolio values.
         window: Rolling window size in periods.
         title: Section heading.
+        freq: Periods per year of the data (252 for daily, 12 for
+            monthly). Used to annualise both rolling figures, and stated
+            under the chart in the HTML.
 
     Returns:
         HTML string for the rolling statistics section.
+
+    Raises:
+        ValueError: If ``freq`` is less than 1.
+
+    Notes:
+        Before QuantLite 1.13 the section always annualised with 252
+        periods per year. On monthly data a 12-period window drew
+        volatility 4.6 times too high (sqrt(252) against sqrt(12)).
     """
     import matplotlib.pyplot as plt
+
+    _check_freq(freq)
 
     returns = _returns_from_portfolio(portfolio_value)
     if len(returns) < window:
@@ -420,8 +480,8 @@ def rolling_section(
 
     ret_series = pd.Series(returns)
 
-    rolling_vol = ret_series.rolling(window).std() * np.sqrt(252)
-    rolling_mean = ret_series.rolling(window).mean() * 252
+    rolling_vol = ret_series.rolling(window).std() * np.sqrt(freq)
+    rolling_mean = ret_series.rolling(window).mean() * freq
     rolling_sharpe = rolling_mean / rolling_vol
 
     fig, axes = plt.subplots(2, 1, figsize=(8, 6), sharex=True)
@@ -445,6 +505,7 @@ def rolling_section(
     return f"""<div class="section" id="rolling">
 <h2>{title}</h2>
 {chart_html}
+{_freq_note(freq)}
 </div>"""
 
 
@@ -452,28 +513,61 @@ def regime_section(
     portfolio_value: pd.Series,
     regime_labels: np.ndarray | None = None,
     title: str = "Regime Analysis",
+    *,
+    freq: int = 252,
 ) -> str:
     """Generate regime analysis section with per-regime metrics.
 
+    A return is paired with the label of the date the return ends on, as
+    in :func:`quantlite.viz.portfolio.plot_regime_performance`. Pass one
+    label per portfolio value (the first label has no return and is
+    dropped), or one label per return.
+
+    The return column is the arithmetic mean return times ``freq``. The
+    summary section prints the compound annual return, which is a
+    different quantity, so the column is headed to say so.
+
     Args:
         portfolio_value: Time series of portfolio values.
-        regime_labels: Array of regime labels per period (same length as returns).
+        regime_labels: Array of regime labels, one per portfolio value or
+            one per return.
         title: Section heading.
+        freq: Periods per year of the data (252 for daily, 12 for
+            monthly). Used for the annualised figures, and stated under
+            the table in the HTML.
 
     Returns:
         HTML string for the regime analysis section.
+
+    Raises:
+        ValueError: If ``freq`` is less than 1, or the number of labels is
+            neither the number of portfolio values nor the number of
+            returns.
+
+    Notes:
+        Before QuantLite 1.13 each label was paired with the return of the
+        following period and the last label was dropped, so with labels
+        marking the down days regime 1 showed an annual return of +11.76%
+        where the same-date pairing gives a negative one. Labels of any
+        other length were trimmed without a message. The return column was
+        headed "Ann. Return" although it is the mean times ``freq``, which
+        differs from the compound annual return the summary prints.
     """
     if regime_labels is None:
         return f'<div class="section" id="regimes"><h2>{title}</h2><p>No regime labels provided. Pass regime_labels to enable this section.</p></div>'
 
+    _check_freq(freq)
     returns = _returns_from_portfolio(portfolio_value)
     labels = np.asarray(regime_labels)
 
-    # Trim to match returns length
-    if len(labels) > len(returns):
-        labels = labels[:len(returns)]
-    elif len(labels) < len(returns):
-        returns = returns[:len(labels)]
+    n_values = len(portfolio_value)
+    if len(labels) == n_values:
+        labels = labels[1:]  # the first value has no return to pair with
+    elif len(labels) != len(returns):
+        raise ValueError(
+            f"regime_labels has {len(labels)} entries; pass {n_values} (one per portfolio "
+            f"value) or {len(returns)} (one per return)."
+        )
 
     unique_regimes = np.unique(labels)
 
@@ -483,17 +577,19 @@ def regime_section(
         r = returns[mask]
         if len(r) == 0:
             continue
+        sd = float(np.std(r, ddof=1)) if len(r) > 1 else float("nan")
+        sharpe = float(np.mean(r)) / sd * np.sqrt(freq) if sd > 0 else float("nan")
         rows += (
             f"<tr><td>Regime {regime}</td>"
             f"<td>{len(r)}</td>"
-            f"<td>{_fmt_pct(float(np.mean(r) * 252))}</td>"
-            f"<td>{_fmt_pct(float(np.std(r, ddof=1) * np.sqrt(252)))}</td>"
-            f"<td>{_fmt_ratio(float(np.mean(r) / np.std(r, ddof=1) * np.sqrt(252)) if np.std(r, ddof=1) > 0 else float('nan'))}</td>"
+            f"<td>{_fmt_pct(float(np.mean(r) * freq))}</td>"
+            f"<td>{_fmt_pct(sd * float(np.sqrt(freq)))}</td>"
+            f"<td>{_fmt_ratio(sharpe)}</td>"
             f"</tr>\n"
         )
 
     table = f"""<table class="metrics-table">
-<thead><tr><th>Regime</th><th>Periods</th><th>Ann. Return</th><th>Ann. Vol</th><th>Sharpe</th></tr></thead>
+<thead><tr><th>Regime</th><th>Periods</th><th>Mean Return (Arithmetic, Annualised)</th><th>Ann. Vol</th><th>Sharpe</th></tr></thead>
 <tbody>
 {rows}
 </tbody>
@@ -502,6 +598,7 @@ def regime_section(
     return f"""<div class="section" id="regimes">
 <h2>{title}</h2>
 {table}
+{_freq_note(freq)}
 </div>"""
 
 

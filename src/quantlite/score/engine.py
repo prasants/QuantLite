@@ -2,11 +2,12 @@
 
 Combines the library's strategy forensics, bootstrap resampling, and tail
 risk metrics into a single deterministic 0-100 score with a letter grade.
-The methodology is open, versioned (``QLS-1.0``), and documented in
-``docs/score.md``. Same inputs, same parameters, same library version:
-same score, bit for bit.
+The methodology is open, versioned (``QLS-1.1`` is current; ``QLS-1.0``
+stays computable), and documented in ``docs/score.md``. Same inputs,
+same parameters, same methodology version: same score, grade,
+components and flags, in every library version that computes it.
 
-Components and weights (QLS-1.0):
+Components and weights (QLS-1.0 and QLS-1.1):
 
 - **skill (35%):** Deflated Sharpe Ratio. The probability the observed
   Sharpe is genuine after accounting for how many strategies were tried.
@@ -38,6 +39,12 @@ from .. import __version__ as _library_version
 from ..metrics import annualised_return, annualised_volatility, sharpe_ratio
 from ..resample import stationary_bootstrap
 from ..risk.metrics import cvar
+from ._methodology import (
+    CURRENT_METHODOLOGY,
+    QLS_1_0,
+    SUPPORTED_METHODOLOGIES,
+    check_methodology,
+)
 from ._qls1 import qls1_deflated_sharpe_ratio, qls1_min_track_record_length
 from .artifact import ScoreArtifact, input_digest
 from .integrity import (
@@ -51,6 +58,7 @@ from .integrity import (
 
 __all__ = [
     "METHODOLOGY_VERSION",
+    "SUPPORTED_METHODOLOGIES",
     "DEFAULT_SEED",
     "COMPONENT_WEIGHTS",
     "ScoreResult",
@@ -58,7 +66,7 @@ __all__ = [
     "verify_artifact",
 ]
 
-METHODOLOGY_VERSION = "QLS-1.0"
+METHODOLOGY_VERSION = CURRENT_METHODOLOGY
 DEFAULT_SEED = 1729
 DEFAULT_BOOTSTRAP_SAMPLES = 1000
 
@@ -74,7 +82,7 @@ COMPONENT_WEIGHTS: dict[str, float] = {
 CRITICAL_FLAG_CAP = 40.0
 WARNING_FLAG_CAP = 70.0
 
-# Component calibration constants (QLS-1.0, frozen).
+# Component calibration constants (frozen; the same in QLS-1.0 and QLS-1.1).
 ROBUSTNESS_LOGISTIC_SLOPE = 1.2
 TAIL_DRAWDOWN_FLOOR = 0.50      # drawdowns at or beyond -50% score zero
 TAIL_CVAR_FLOOR = 0.80          # annualised-unit CVaR at or beyond 80% scores zero
@@ -107,6 +115,8 @@ class ScoreResult:
         Component scores in [0, 100] before weighting.
     metrics : dict
         Supporting raw metrics (annualised Sharpe, max drawdown, etc.).
+        A metric that is not defined for the record (the Sharpe ratio
+        of a constant series) is ``None``.
     flags : tuple of IntegrityFlag
         Integrity findings on the track record.
     artifact : ScoreArtifact
@@ -116,9 +126,57 @@ class ScoreResult:
     score: float
     grade: str
     components: dict[str, float]
-    metrics: dict[str, float]
+    metrics: dict[str, float | None]
     flags: tuple[IntegrityFlag, ...]
     artifact: ScoreArtifact
+
+
+def _sharpe_ratio_before_1_13(arr: np.ndarray, freq: int) -> float:
+    """The ``sharpe_ratio`` metric as QuantLite wrote it before 1.13.
+
+    Before 1.13 the library's Sharpe ratio was the compound annual return
+    over the annualised volatility. It is kept here, and only here, so
+    that the metrics of an artifact issued by an earlier release can be
+    checked against the definition they were written with.
+    """
+    volatility = float(np.std(arr, ddof=1) * np.sqrt(freq))
+    if volatility == 0:
+        return float("nan")
+    growth = float(np.prod(1.0 + arr))
+    return float((growth ** (freq / len(arr)) - 1.0) / volatility)
+
+
+def _issued_before_1_13(library_version: str) -> bool:
+    """Whether a library version string names a release before 1.13."""
+    parts = library_version.split(".")
+    try:
+        return (int(parts[0]), int(parts[1])) < (1, 13)
+    except (IndexError, ValueError):
+        return False
+
+
+def _defined(value: float | None) -> bool:
+    return value is not None and math.isfinite(value)
+
+
+def _metrics_agree(artifact: ScoreArtifact, recomputed: ScoreResult, arr: np.ndarray) -> bool:
+    """Whether an artifact's supporting metrics equal the recomputed ones.
+
+    Every metric that has a value on both sides must match exactly. The
+    Sharpe ratio of an artifact issued before 1.13 is compared with the
+    definition of that time. A metric that is undefined on either side
+    (``None``, or the ``NaN`` earlier releases wrote) is not compared: an
+    absent number cannot mislead.
+    """
+    for name, issued in artifact.metrics.items():
+        if name not in recomputed.metrics:
+            return False
+        expected = recomputed.metrics[name]
+        if name == "sharpe_ratio" and _issued_before_1_13(artifact.library_version):
+            expected = round(_sharpe_ratio_before_1_13(arr, artifact.freq), 6)
+        if _defined(issued) and _defined(expected) and issued != expected:
+            return False
+    return True
 
 
 def _grade(score: float) -> str:
@@ -140,13 +198,17 @@ def _grade(score: float) -> str:
     return "F"
 
 
-def _max_drawdown(arr: np.ndarray) -> float:
+def _max_drawdown(arr: np.ndarray, methodology: str = CURRENT_METHODOLOGY) -> float:
     """Maximum drawdown as a negative fraction.
 
     Parameters
     ----------
     arr : numpy.ndarray
         Return series.
+    methodology : str
+        Methodology version. From QLS-1.1 the running peak starts at the
+        record's starting value of 1, so a loss in the first period
+        counts. QLS-1.0 started it at the value after the first period.
 
     Returns
     -------
@@ -154,6 +216,8 @@ def _max_drawdown(arr: np.ndarray) -> float:
         Maximum drawdown (e.g. -0.25 for a 25% drawdown).
     """
     cum = np.cumprod(1.0 + arr)
+    if methodology != QLS_1_0:
+        cum = np.concatenate(([1.0], cum))
     roll_max = np.maximum.accumulate(cum)
     dd = (cum - roll_max) / roll_max
     return float(dd.min()) if len(dd) else 0.0
@@ -239,7 +303,9 @@ def _robustness_component(
     return component, sharpe_p5
 
 
-def _tail_component(arr: np.ndarray, freq: int) -> tuple[float, float, float]:
+def _tail_component(
+    arr: np.ndarray, freq: int, methodology: str = CURRENT_METHODOLOGY,
+) -> tuple[float, float, float]:
     """Tail component: blended drawdown and CVaR(95%) penalty.
 
     Parameters
@@ -248,13 +314,15 @@ def _tail_component(arr: np.ndarray, freq: int) -> tuple[float, float, float]:
         Return series.
     freq : int
         Periods per year.
+    methodology : str
+        Methodology version; decides where the drawdown starts.
 
     Returns
     -------
     tuple of float
         ``(component_score, max_drawdown, cvar_95)``.
     """
-    max_dd = _max_drawdown(arr)
+    max_dd = _max_drawdown(arr, methodology)
     cvar_95 = float(cvar(arr, alpha=0.05))
     dd_score = max(0.0, 1.0 - abs(max_dd) / TAIL_DRAWDOWN_FLOOR)
     cvar_annual_unit = abs(cvar_95) * math.sqrt(freq)
@@ -336,12 +404,14 @@ def compute_score(
     freq: int = 252,
     n_bootstrap: int = DEFAULT_BOOTSTRAP_SAMPLES,
     seed: int = DEFAULT_SEED,
+    *,
+    methodology: str = METHODOLOGY_VERSION,
 ) -> ScoreResult:
-    """Compute the QuantLite Score (QLS-1.0) for a track record.
+    """Compute the QuantLite Score for a track record.
 
-    The computation is deterministic: the same returns, parameters, and
-    library version always produce the same score and the same artifact
-    content hash.
+    The computation is deterministic: the same returns, parameters and
+    methodology version always produce the same score, grade, components
+    and flags, in every library version that computes that methodology.
 
     Parameters
     ----------
@@ -358,6 +428,11 @@ def compute_score(
         component (default 1000).
     seed : int
         Random seed for all stochastic steps (default 1729).
+    methodology : str
+        Methodology version to score under (default the current one,
+        ``"QLS-1.1"``). ``"QLS-1.0"`` scores as first published; it is
+        what :func:`verify_artifact` uses for an artifact issued under
+        QLS-1.0.
 
     Returns
     -------
@@ -369,8 +444,29 @@ def compute_score(
     ------
     ValueError
         If the series is shorter than 30 observations or contains
-        non-finite values.
+        non-finite values, if ``n_trials``, ``freq`` or ``n_bootstrap``
+        is below 1, or if ``methodology`` is not a version this library
+        computes.
+
+    Notes
+    -----
+    Before QuantLite 1.13 there was one methodology, QLS-1.0, and the
+    default is now QLS-1.1, which corrects two things. The drawdown is
+    measured from the record's starting value: under QLS-1.0 a record
+    that opened with a 20% loss reported a maximum drawdown of 0.9%, and
+    under QLS-1.1 it reports 20.4%. And the ``start_date_sensitivity``
+    flag needs the opening stretch to have beaten the rest by more than
+    chance (see :func:`~quantlite.score.integrity.validate_track_record`).
+    The score is the same under both unless the record's deepest
+    drawdown begins at its very start (2.5% of three-year records of
+    noise) or it carried that flag. Pass ``methodology="QLS-1.0"`` for
+    the old numbers.
+
+    Also before 1.13, a metric that was not defined (the Sharpe ratio of
+    a constant series) was written into the artifact as ``NaN``, which
+    is not valid JSON; it is now ``None`` (``null`` in the JSON).
     """
+    check_methodology(methodology)
     arr = np.asarray(returns, dtype=float)
     if len(arr) < MIN_OBSERVATIONS:
         raise ValueError(
@@ -380,12 +476,16 @@ def compute_score(
         raise ValueError("Returns contain NaN or infinite values.")
     if n_trials < 1:
         raise ValueError("n_trials must be at least 1.")
+    if freq < 1:
+        raise ValueError(f"freq must be at least 1 period a year, got {freq}.")
+    if n_bootstrap < 1:
+        raise ValueError(f"n_bootstrap must be at least 1, got {n_bootstrap}.")
 
-    flags = validate_track_record(arr, freq=freq)
+    flags = validate_track_record(arr, freq=freq, methodology=methodology)
 
     skill, dsr = _skill_component(arr, n_trials)
     robustness, sharpe_p5 = _robustness_component(arr, freq, n_bootstrap, seed)
-    tail, max_dd, cvar_95 = _tail_component(arr, freq)
+    tail, max_dd, cvar_95 = _tail_component(arr, freq, methodology)
     consistency, positive_fraction = _consistency_component(arr, freq)
     sufficiency, min_trl = _sufficiency_component(arr, freq)
 
@@ -408,7 +508,7 @@ def compute_score(
     composite = round(float(np.clip(composite, 0.0, 100.0)), 6)
     grade = _grade(composite)
 
-    metrics = {
+    raw_metrics = {
         "annualised_return": round(annualised_return(arr, freq=freq), 6),
         "annualised_volatility": round(annualised_volatility(arr, freq=freq), 6),
         "sharpe_ratio": round(sharpe_ratio(arr, freq=freq), 6),
@@ -419,9 +519,20 @@ def compute_score(
         "positive_window_fraction": round(positive_fraction, 6),
         "min_track_record_length": round(min_trl, 6) if math.isfinite(min_trl) else -1.0,
     }
+    # A metric with no defined value is recorded as None, never as NaN or
+    # infinity, so the artifact is valid JSON for any parser.
+    metrics: dict[str, float | None] = {
+        name: (float(value) if math.isfinite(value) else None)
+        for name, value in raw_metrics.items()
+    }
+    # A record with no variation has no Sharpe ratio. The integrity check
+    # and the components use ZERO_VARIANCE_EPS, so the metric does too:
+    # rounding in a constant series must not turn into a ratio of 1e16.
+    if float(np.std(arr, ddof=1)) < ZERO_VARIANCE_EPS:
+        metrics["sharpe_ratio"] = None
 
     artifact = ScoreArtifact(
-        methodology_version=METHODOLOGY_VERSION,
+        methodology_version=methodology,
         library_version=_library_version,
         input_digest=input_digest(arr),
         n_obs=len(arr),
@@ -453,14 +564,25 @@ def verify_artifact(
 ) -> bool:
     """Independently verify a score artifact against the original returns.
 
-    Recomputes the score using the parameters recorded in the artifact
-    and confirms (a) the artifact's content hash matches its fields,
-    (b) the input digest matches the supplied returns, and (c) the
-    recomputed score and components match exactly.
+    Recomputes the score under the methodology version and with the
+    parameters recorded in the artifact, and confirms (a) the artifact's
+    content hash matches its fields, (b) the input digest matches the
+    supplied returns, (c) the recomputed score, grade, components and
+    integrity flags equal the artifact's exactly, and (d) so does every
+    supporting metric that has a value.
 
-    Requires the same QuantLite version that produced the artifact;
-    methodology versions are frozen, but verification is bit-exact only
-    within a library version.
+    The library version that issued the artifact does not have to be the
+    one verifying it: an artifact issued under QLS-1.0 by QuantLite
+    1.12.0 verifies under this version, because the methodology's
+    formulas are frozen. One supporting metric has changed its
+    definition since: the Sharpe ratio, in 1.13. For an artifact issued
+    by an earlier release it is checked against the definition of that
+    time, so a false number fails whichever release wrote it.
+
+    The artifact states its methodology version, and a score is only as
+    current as that version: read ``artifact.methodology_version``
+    beside the verdict. QLS-1.0 stays verifiable so that issued scores
+    stand; new scores are issued under the current version.
 
     Parameters
     ----------
@@ -472,7 +594,22 @@ def verify_artifact(
     Returns
     -------
     bool
-        True if the artifact is authentic and reproducible.
+        True if the artifact is authentic and reproducible. False also
+        when its recorded parameters are ones no score can be computed
+        with (a bootstrap count of zero, say).
+
+    Raises
+    ------
+    ValueError
+        If the artifact was issued under a methodology version this
+        library does not compute, so it cannot be checked either way.
+
+    Notes
+    -----
+    Before QuantLite 1.13 the verdict also required the recomputed
+    artifact's content hash to match, and that hash covers the library
+    version, so every artifact failed verification after any release
+    even when its score reproduced to the last digit.
     """
     if isinstance(artifact, str):
         artifact = ScoreArtifact.from_json(artifact)
@@ -482,15 +619,25 @@ def verify_artifact(
     if artifact.input_digest != input_digest(returns):
         return False
 
-    recomputed = compute_score(
-        returns,
-        n_trials=artifact.n_trials,
-        freq=artifact.freq,
-        n_bootstrap=artifact.n_bootstrap,
-        seed=artifact.seed,
-    )
+    methodology = check_methodology(artifact.methodology_version)
+    try:
+        recomputed = compute_score(
+            returns,
+            n_trials=artifact.n_trials,
+            freq=artifact.freq,
+            n_bootstrap=artifact.n_bootstrap,
+            seed=artifact.seed,
+            methodology=methodology,
+        )
+    except ValueError:
+        # Parameters no score can be computed with: not an artifact this
+        # library issued.
+        return False
     return (
         recomputed.score == artifact.score
+        and recomputed.grade == artifact.grade
         and recomputed.components == artifact.components
-        and recomputed.artifact.content_hash == artifact.content_hash
+        and recomputed.flags == artifact.flags
+        and recomputed.artifact.n_obs == artifact.n_obs
+        and _metrics_agree(artifact, recomputed, np.asarray(returns, dtype=float))
     )

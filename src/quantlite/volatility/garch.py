@@ -108,6 +108,64 @@ def _abs_moment(dist: str, nu: float) -> float:
     )
 
 
+def _egarch_log_mgf_terms(
+    alpha: float, beta: float, gamma: float, n_terms: int,
+) -> np.ndarray:
+    """Log of ``m_i = E[exp(beta^i g(z))]`` for Gaussian EGARCH, i = 0 .. n_terms - 1.
+
+    With ``g(z) = alpha (|z| - E|z|) + gamma z`` and ``z`` standard normal,
+    ``E[exp(a |z| + b z)] = exp((a + b)^2 / 2) Phi(a + b) + exp((a - b)^2 / 2) Phi(a - b)``,
+    evaluated in logs. Here ``a = beta^i alpha`` and ``b = beta^i gamma``.
+
+    Parameters
+    ----------
+    alpha, beta, gamma : float
+        EGARCH parameters.
+    n_terms : int
+        Number of terms to return.
+
+    Returns
+    -------
+    numpy.ndarray
+        The log moment-generating terms.
+    """
+    powers = np.power(beta, np.arange(n_terms, dtype=float))
+    a = powers * alpha
+    b = powers * gamma
+    log_mgf = np.logaddexp(
+        (a + b) ** 2 / 2.0 + special.log_ndtr(a + b),
+        (a - b) ** 2 / 2.0 + special.log_ndtr(a - b),
+    )
+    return np.asarray(log_mgf - a * math.sqrt(2.0 / math.pi), dtype=float)
+
+
+def _egarch_log_mean_shift(alpha: float, beta: float, gamma: float) -> float:
+    """Sum of ``ln m_i`` over all i >= 0: the Jensen term of Gaussian EGARCH.
+
+    The long-run variance is ``exp(omega / (1 - beta))`` times ``exp`` of this
+    sum. Terms shrink like ``beta^(2i)``; the sum stops once they are below
+    1e-14 in absolute value. Returns NaN when ``abs(beta) >= 1``.
+
+    Parameters
+    ----------
+    alpha, beta, gamma : float
+        EGARCH parameters.
+
+    Returns
+    -------
+    float
+        The sum of the log terms.
+    """
+    if abs(beta) >= 1.0:
+        return float("nan")
+    if beta == 0.0:
+        n_terms = 1
+    else:
+        n_terms = min(int(math.ceil(math.log(1e-9) / math.log(abs(beta)))) + 2, 2_000_000)
+    terms = _egarch_log_mgf_terms(alpha, beta, gamma, n_terms)
+    return float(np.sum(terms[np.abs(terms) >= 1e-14]))
+
+
 def _unpack(
     x: np.ndarray,
     model: str,
@@ -172,7 +230,13 @@ def _unpack(
         params["gamma"] = x[i]
         i += 1
         if variance_targeting:
-            params["omega"] = math.log(sample_var) * (1.0 - params["beta"])
+            if dist == "normal":
+                # Long-run variance equals the sample variance, including the
+                # Jensen term of the log-variance recursion.
+                shift = _egarch_log_mean_shift(params["alpha"], params["beta"], params["gamma"])
+                params["omega"] = (1.0 - params["beta"]) * (math.log(sample_var) - shift)
+            else:
+                params["omega"] = math.log(sample_var) * (1.0 - params["beta"])
         else:
             params["omega"] = x[i]
             i += 1
@@ -384,9 +448,12 @@ class GARCHFit(Explainable):
     mean : float
         Fitted constant mean of the returns (per period, return units).
     loglik : float
-        Maximised log-likelihood.
+        Maximised log-likelihood of the returns in percent (the returns
+        times 100), so it is lower than the log-likelihood in return units
+        by ``n_obs * ln(100)``.
     aic, bic : float
-        Information criteria.
+        Information criteria. They carry the same shift as ``loglik``, which
+        does not change any comparison between fits to the same data.
     n_obs : int
         Number of observations used.
     freq : int
@@ -401,14 +468,19 @@ class GARCHFit(Explainable):
         Periods for a variance shock to decay halfway; infinite when
         persistence reaches one.
     unconditional_vol : float
-        Annualised long-run volatility implied by the parameters.
+        Annualised long-run volatility implied by the parameters, the square
+        root of the long-run mean of the variance. For EGARCH with Student-t
+        innovations that mean does not exist (``E[exp(c |z|)]`` is infinite
+        for a t variable; Nelson, 1991, chose the GED for this reason), so
+        ``unconditional_vol`` is the level of the mean of the log variance,
+        and the simulated forecast sits above it.
     conditional_volatility : numpy.ndarray
         Annualised in-sample conditional volatility, one per observation.
     standardised_residuals : numpy.ndarray
         Demeaned returns divided by conditional sigma; the model claims
         these are i.i.d. draws from the innovation distribution.
     notes : tuple of str
-        Honest caveats the fit wants you to read: near-integrated
+        Caveats the fit wants you to read: near-integrated
         persistence, degrees of freedom at a bound, short samples, or
         extreme residuals.
     """
@@ -457,23 +529,34 @@ class GARCHFit(Explainable):
         self,
         horizon: int,
         n_paths: int = 10_000,
-        seed: int | None = None,
+        seed: int | None = 0,
     ) -> np.ndarray:
         """Forecast annualised volatility over a horizon.
 
         GARCH and GJR use the closed-form multi-step variance recursion.
-        EGARCH has no closed form, so its forecast is the average of
-        simulated variance paths; pass a seed if you need the same
-        answer twice.
+        EGARCH with Gaussian innovations is exact too: the expected variance
+        h periods ahead is ``exp(omega (1 - beta^(h-1)) / (1 - beta) +
+        beta^(h-1) s) * prod_{j=0}^{h-2} m_j``, where ``s`` is the log of
+        the next period's variance and ``m_j = E[exp(beta^j g(z))]``. It
+        tends to ``unconditional_vol``. EGARCH with Student-t innovations has
+        no closed form, so its forecast is the average of simulated variance
+        paths, and it sits above ``unconditional_vol``.
 
         Parameters
         ----------
         horizon : int
             Number of periods ahead; must be positive.
         n_paths : int
-            Simulation paths for the EGARCH forecast (default 10,000).
+            Simulation paths for the EGARCH forecast with Student-t
+            innovations (default 10,000). Not used otherwise.
         seed : int, optional
-            Random seed for the EGARCH simulation.
+            Random seed for that simulation. The default of 0 makes the
+            forecast repeatable; pass ``None`` to draw fresh numbers.
+
+        Notes
+        -----
+        Before QuantLite 1.13 the EGARCH forecast was always simulated and
+        the default seed was ``None``, so two calls gave different numbers.
 
         Returns
         -------
@@ -495,6 +578,19 @@ class GARCHFit(Explainable):
                 out[h] = s2
                 s2 = long_run + p * (s2 - long_run)
             return np.asarray(np.sqrt(out) * ann, dtype=float)
+
+        if self.dist == "normal":
+            alpha = self.params["alpha"]
+            beta = self.params["beta"]
+            gamma = self.params.get("gamma", 0.0)
+            omega = self.params["omega"]
+            s_next = math.log(self._next_sigma2())
+            steps = np.arange(horizon, dtype=float)  # h - 1
+            beta_pow = np.power(beta, steps)
+            log_m = _egarch_log_mgf_terms(alpha, beta, gamma, horizon)
+            cum_log_m = np.concatenate([[0.0], np.cumsum(log_m)[:-1]])
+            log_ev = omega * (1.0 - beta_pow) / (1.0 - beta) + beta_pow * s_next + cum_log_m
+            return np.asarray(np.sqrt(np.exp(log_ev)) * ann, dtype=float)
 
         sim = self._simulate_scaled(horizon, n_paths, seed)
         return np.asarray(np.sqrt(sim["sigma2"].mean(axis=0)) * ann, dtype=float)
@@ -570,6 +666,12 @@ class GARCHFit(Explainable):
             clustering the model failed to capture), and
             ``max_abs_residual``, the largest standardised residual in
             absolute value.
+
+        Notes
+        -----
+        The Ljung-Box p-value uses ``lags`` degrees of freedom, with no
+        reduction for the fitted GARCH parameters, so it is slightly
+        generous (too high) for a given statistic.
         """
         z = self.standardised_residuals
         stat, pvalue = ljung_box_test(z**2, lags=lags)
@@ -696,6 +798,32 @@ def fit_garch(
     ValueError
         On unknown model or distribution names, non-finite returns,
         constant returns, or samples shorter than 50 observations.
+
+    Notes
+    -----
+    ``loglik``, ``aic`` and ``bic`` are computed on returns in percent (the
+    returns times 100), so ``loglik`` is lower than the log-likelihood in
+    return units by ``n * ln(100)``. Comparisons between fits to the same
+    data are not affected.
+
+    For EGARCH with Gaussian innovations, ``unconditional_vol`` is the
+    square root of the long-run mean of the variance, including the Jensen
+    term, and variance targeting sets omega so that this long-run variance
+    equals the sample variance. For EGARCH with Student-t innovations the
+    mean of the variance does not exist (the mean of ``exp(c |z|)`` is
+    infinite for a t variable; Nelson, 1991, chose the GED for this reason).
+    There ``unconditional_vol`` and variance targeting use the level of the
+    mean of the log variance, ``exp(omega / (1 - beta))``, and the simulated
+    forecast sits above it.
+
+    Before QuantLite 1.13 EGARCH with normal innovations used
+    ``exp(omega / (1 - beta))`` for ``unconditional_vol`` and for variance
+    targeting. That is the geometric mean of the variance and omits the
+    Jensen term, so the fit reported 2.94% annualised where the closed form
+    gives 3.11%, and variance targeting produced a model whose implied
+    variance (3.32%) sat above the sample's (3.12%). The fitted parameters,
+    log-likelihood, ``unconditional_vol`` and ``forecast`` all change for
+    EGARCH with ``dist="normal"`` under the default variance targeting.
     """
     if model not in _MODELS:
         raise ValueError(f"unknown model {model!r}; choose from {_MODELS}.")
@@ -765,8 +893,25 @@ def fit_garch(
 
     if model == "egarch":
         persistence = params["beta"]
-        log_uncond = params["omega"] / (1.0 - params["beta"]) if abs(params["beta"]) < 1 else float("nan")
-        uncond_var = math.exp(min(log_uncond, _LOG_SIGMA2_CLIP)) if math.isfinite(log_uncond) else float("nan")
+        if abs(params["beta"]) < 1:
+            log_uncond = params["omega"] / (1.0 - params["beta"])
+            if dist == "normal":
+                log_uncond += _egarch_log_mean_shift(
+                    params["alpha"], params["beta"], params["gamma"]
+                )
+        else:
+            log_uncond = float("nan")
+        uncond_var = (
+            math.exp(min(log_uncond, _LOG_SIGMA2_CLIP))
+            if math.isfinite(log_uncond)
+            else float("nan")
+        )
+        if dist == "t":
+            notes.append(
+                "EGARCH with Student-t innovations has no finite long-run variance, so "
+                "unconditional_vol is the level of the mean log variance and the "
+                "simulated forecast sits above it."
+            )
     else:
         persistence = params["alpha"] + params["beta"] + params.get("gamma", 0.0) / 2.0
         uncond_var = params["omega"] / (1.0 - persistence) if persistence < 1.0 else float("nan")

@@ -361,6 +361,10 @@ class TestScenarioArgument:
         assert math.isnan(r.scenario.anchor_move)
         assert "For reference" not in r.summary()
 
+    def test_custom_window_needs_two_dates(self):
+        with pytest.raises(ValueError, match="two dates"):
+            replay(covid_frame(), (None, "2020-03-20"))
+
     def test_custom_window_order(self):
         with pytest.raises(ValueError, match="start before end"):
             replay(covid_frame(), ("2020-03-20", "2020-03-01"))

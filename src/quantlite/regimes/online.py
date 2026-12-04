@@ -63,6 +63,12 @@ class OnlineRegimeDetector:
     regime inference on each update. Can be pre-trained on historical
     data or fitted on the fly once enough observations accumulate.
 
+    Regime 0 is the state with the lowest mean after every fit and refit.
+    The probabilities for the newest observation are filtered: they use
+    only data up to that observation, so they are a signal that was
+    available at the time. (The batch functions in
+    :mod:`quantlite.regimes.hmm` use the whole sample and are not.)
+
     Args:
         n_regimes: Number of hidden regimes. Defaults to 2.
         window_size: Size of the sliding window for inference.
@@ -95,6 +101,12 @@ class OnlineRegimeDetector:
         self._model: Any = None  # RegimeModel once fitted
         self._updates_since_fit = 0
         self._history: list[RegimeUpdate] = []
+        self._notes: list[str] = []
+
+    @property
+    def notes(self) -> list[str]:
+        """Notes on refits that failed and left the previous fit in place."""
+        return list(self._notes)
 
     @property
     def n_regimes(self) -> int:
@@ -130,10 +142,18 @@ class OnlineRegimeDetector:
         Args:
             returns: Historical return series. The last
                 ``window_size`` observations are kept in the buffer.
+
+        Raises:
+            ValueError: If the returns contain NaN or infinite values, or
+                if the fit fails.
         """
         from quantlite.regimes.hmm import fit_regime_model
 
         arr = np.asarray(returns, dtype=float)
+        if not np.all(np.isfinite(arr)):
+            raise ValueError(
+                "returns contain NaN or infinite values; drop or fill them before fitting."
+            )
         self._model = fit_regime_model(
             arr, n_regimes=self._n_regimes, rng_seed=self._rng_seed
         )
@@ -165,10 +185,17 @@ class OnlineRegimeDetector:
             A ``RegimeUpdate`` with the current regime estimate.
 
         Raises:
-            RuntimeError: If not enough observations have been
-                collected and no pre-trained model exists.
+            ValueError: If ``observation`` is NaN or infinite.
+            RuntimeError: If the model has to be fitted for the first time
+                and the fit fails. The observation is kept; the next
+                update tries again.
         """
-        self._buffer.append(float(observation))
+        value = float(observation)
+        if not np.isfinite(value):
+            raise ValueError(
+                f"observation must be finite, got {value}; skip or fill missing returns."
+            )
+        self._buffer.append(value)
         self._observation_count += 1
         self._updates_since_fit += 1
 
@@ -198,7 +225,9 @@ class OnlineRegimeDetector:
             self._fit_from_buffer()
 
         inferred = self._infer_current_probabilities()
-        probs = inferred if inferred is not None else np.ones(self._n_regimes) / self._n_regimes
+        if inferred is None:
+            raise RuntimeError("No fitted model is available to estimate the regime.")
+        probs = inferred
 
         regime = int(np.argmax(probs))
         confidence = float(probs[regime])
@@ -238,9 +267,15 @@ class OnlineRegimeDetector:
         self._model = None
         self._updates_since_fit = 0
         self._history.clear()
+        self._notes.clear()
 
     def _fit_from_buffer(self) -> None:
-        """Fit the HMM on the current buffer contents."""
+        """Fit the HMM on the current buffer contents.
+
+        If the fit fails and an earlier fit exists, the earlier fit is kept
+        and a note is recorded (see ``notes``). If there is no earlier fit,
+        the error is raised: no estimate is made up.
+        """
         from quantlite.regimes.hmm import fit_regime_model
 
         arr = np.array(list(self._buffer), dtype=float)
@@ -248,17 +283,27 @@ class OnlineRegimeDetector:
             self._model = fit_regime_model(
                 arr, n_regimes=self._n_regimes, rng_seed=self._rng_seed
             )
+        except (ValueError, RuntimeError, np.linalg.LinAlgError) as exc:
+            if self._model is None:
+                raise RuntimeError(
+                    f"The first HMM fit failed at observation {self._observation_count}: "
+                    f"{type(exc).__name__}: {exc}"
+                ) from exc
+            self._notes.append(
+                f"Refit at observation {self._observation_count} failed "
+                f"({type(exc).__name__}: {exc}); the previous fit was kept."
+            )
+            # Retry after another full interval rather than on every update.
             self._updates_since_fit = 0
-        except Exception:
-            # If fitting fails, keep the old model
-            pass
+            return
+        self._updates_since_fit = 0
 
     def _infer_current_probabilities(self) -> np.ndarray | None:
         """Infer regime probabilities for the current window.
 
         Returns:
-            Posterior probabilities for the last observation, or
-            None if inference fails.
+            Filtered posterior probabilities for the last observation, or
+            None if no model has been fitted.
         """
         if self._model is None:
             return None
@@ -266,8 +311,5 @@ class OnlineRegimeDetector:
         from quantlite.regimes.hmm import regime_probabilities
 
         arr = np.array(list(self._buffer), dtype=float)
-        try:
-            probs = regime_probabilities(self._model, arr)
-            return np.asarray(probs[-1])  # Last observation's probabilities
-        except Exception:
-            return None
+        probs = regime_probabilities(self._model, arr)
+        return np.asarray(probs[-1])  # Last observation's probabilities

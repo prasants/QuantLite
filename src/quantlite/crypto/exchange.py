@@ -40,6 +40,13 @@ def concentration_score(balances_by_exchange):
         - shares: dict of exchange to percentage share
         - dominant_exchange: name of exchange with largest share
         - n_exchanges: number of exchanges with non-zero balance
+
+    Notes
+    -----
+    Before QuantLite 1.13 exchanges holding a zero balance were counted in
+    ``n_exchanges`` and in the normalisation. ``{"a": 50, "b": 50, "c": 0}``
+    returned ``n_exchanges`` 3 and ``normalised_hhi`` 0.25; it now returns 2
+    and 0.0.
     """
     total = sum(balances_by_exchange.values())
     if total <= 0:
@@ -57,7 +64,8 @@ def concentration_score(balances_by_exchange):
         shares[name] = balance / total
 
     hhi = sum(s ** 2 for s in shares.values())
-    n = len(shares)
+    # Only exchanges holding a balance count towards n and the normalisation.
+    n = sum(1 for balance in balances_by_exchange.values() if balance != 0)
     normalised_hhi = (hhi - 1.0 / n) / (1.0 - 1.0 / n) if n > 1 else 1.0
 
     normalised_hhi = float(np.clip(normalised_hhi, 0.0, 1.0))
@@ -196,6 +204,14 @@ def proof_of_reserves_check(claimed_reserves, on_chain_verified):
         - fully_verified: bool, True if all assets >= 100% verified
         - risk_rating: qualitative rating
         - warnings: list of specific concerns
+
+    Notes
+    -----
+    Before QuantLite 1.13 empty inputs raised ``UnboundLocalError``, the
+    "found on-chain but not in claimed reserves" warning covered only the
+    last asset in sorted order, and an unclaimed asset also produced a
+    meaningless shortfall line. Every unclaimed asset now gets one warning
+    and no shortfall line.
     """
     per_asset = {}
     total_claimed = 0.0
@@ -220,15 +236,14 @@ def proof_of_reserves_check(claimed_reserves, on_chain_verified):
             "shortfall": float(max(0, claimed - verified)),
         }
 
-        if claimed > 0 and verified == 0:
+        if asset in on_chain_verified and asset not in claimed_reserves:
+            warnings.append(f"{asset}: found on-chain but not in claimed reserves")
+        elif claimed > 0 and verified == 0:
             warnings.append(f"{asset}: claimed {claimed:.2f} but nothing verified on-chain")
-        elif ratio < 0.95:
+        elif claimed > 0 and ratio < 0.95:
             warnings.append(
                 f"{asset}: only {ratio:.1%} verified (shortfall: {claimed - verified:.2f})"
             )
-
-    if asset in on_chain_verified and asset not in claimed_reserves:
-        warnings.append(f"{asset}: found on-chain but not in claimed reserves")
 
     overall_ratio = total_verified / total_claimed if total_claimed > 0 else 0.0
     fully_verified = all(
@@ -275,7 +290,8 @@ def liquidity_risk(order_book_depth, position_size):
         - periods_to_unwind: estimated periods to fully unwind
         - position_to_depth_ratio: position size relative to depth
         - risk_rating: qualitative rating
-        - daily_participation_rate: suggested daily rate (max 10% of depth)
+        - daily_participation_rate: suggested daily quantity to trade, in the
+          units of ``position_size`` (10% of depth, not a rate)
         - recommended_unwind_periods: periods at conservative participation
     """
     if order_book_depth <= 0:
@@ -337,7 +353,16 @@ def slippage_estimate(order_book, trade_size):
         - slippage_pct: percentage slippage from best price
         - levels_consumed: number of order book levels consumed
         - unfilled: quantity that could not be filled
-        - risk_rating: qualitative rating
+        - risk_rating: qualitative rating; "critical" when any part of the
+          order cannot be filled
+        - warnings: list of notes, including the unfilled quantity
+
+    Notes
+    -----
+    Before QuantLite 1.13 a buy of 1000 against a book holding 1 unit
+    returned slippage 0 and the rating "low", because only the filled part
+    was priced. Any unfilled quantity now sets the rating to "critical" and
+    adds a warning stating the quantity.
     """
     if not order_book or trade_size <= 0:
         return {
@@ -348,6 +373,10 @@ def slippage_estimate(order_book, trade_size):
             "levels_consumed": 0,
             "unfilled": trade_size if trade_size > 0 else 0.0,
             "risk_rating": "critical" if trade_size > 0 else "low",
+            "warnings": (
+                [f"Order book is empty: the full quantity {trade_size:g} is unfilled"]
+                if trade_size > 0 else []
+            ),
         }
 
     remaining = trade_size
@@ -379,6 +408,13 @@ def slippage_estimate(order_book, trade_size):
     else:
         risk_rating = "critical"
 
+    warnings = []
+    if remaining > 0:
+        risk_rating = "critical"
+        warnings.append(
+            f"Order book exhausted: {remaining:g} of {trade_size:g} could not be filled"
+        )
+
     return {
         "vwap": float(vwap),
         "best_price": float(best_price),
@@ -387,4 +423,5 @@ def slippage_estimate(order_book, trade_size):
         "levels_consumed": levels_consumed,
         "unfilled": float(remaining),
         "risk_rating": risk_rating,
+        "warnings": warnings,
     }

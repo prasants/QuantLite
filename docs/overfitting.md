@@ -121,17 +121,19 @@ min_backtest_length(
     confidence: float = 0.95,
     skewness: float = 0.0,
     kurtosis: float = 3.0,
+    *,
+    periods_per_year: float | None = None,
 ) -> float
 ```
 
-Computes the minimum number of observations needed for a given Sharpe ratio to be statistically significant.
+Computes the minimum number of observations needed for a given Sharpe ratio to be above zero at the stated confidence. It is `min_track_record_length` against a zero benchmark (Bailey and Lopez de Prado, 2012, eq. 13). The Sharpe ratio is per period unless `periods_per_year` is given, in which case it is treated as annualised and converted. Before QuantLite 1.13 the formula used excess kurtosis over 4 and omitted the leading 1, so at a per-period Sharpe of 1.0 it returned 2.71 where 5.06 is right.
 
 **Example:**
 
 ```python
 from quantlite.overfit import min_backtest_length
 
-n_min = min_backtest_length(sharpe=1.0, confidence=0.95)
+n_min = min_backtest_length(sharpe=1.0, confidence=0.95, periods_per_year=252)
 print(f"Need at least {n_min:.0f} observations ({n_min/252:.1f} years)")
 ```
 
@@ -154,7 +156,7 @@ Iterates through the return series using a rolling (or expanding) window, callin
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `returns` | array-like | 1D array of asset returns |
-| `strategy_fn` | callable | Takes training returns, returns weight(s) for test period |
+| `strategy_fn` | callable | Takes training returns, returns a scalar (applied to every test period) or one weight per test period (applied period by period). Any other length raises `ValueError` |
 | `window` | int | Training window size |
 | `step` | int | Test window size (step forward per fold) |
 | `expanding` | bool | If True, use expanding window (default False) |

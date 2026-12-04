@@ -22,7 +22,7 @@ class TestReferenceCheck:
     def test_every_published_result_reproduces(self):
         report = reference_check(echo=False)
         assert report.all_passed, report.table()
-        assert len(report.results) == 19
+        assert len(report.results) == 29
 
     @pytest.mark.parametrize("result", reference_check(echo=False).results, ids=lambda r: r.name)
     def test_each_check_individually(self, result):
@@ -32,7 +32,7 @@ class TestReferenceCheck:
     def test_echo_prints_summary_and_table(self, capsys):
         reference_check()
         out = capsys.readouterr().out
-        assert out.startswith("All 19 published results reproduced")
+        assert out.startswith("All 29 published results reproduced")
         assert "DSR example: N=100" in out
 
     def test_silent_when_asked(self, capsys):

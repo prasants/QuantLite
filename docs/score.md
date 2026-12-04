@@ -2,11 +2,11 @@
 
 **An open, versioned, verifiable rating for trading track records.**
 
-Current methodology version: **QLS-1.0**.
+Current methodology version: **QLS-1.1**. QLS-1.0 stays computable, and scores issued under it still verify.
 
 ---
 
-## Why a score
+## Why A Score
 
 Raw performance numbers are trivially gamed. Test fifty strategy variants and publish the winner. Start the equity curve at the bottom of a drawdown. Smooth the marks. Sell tail risk and post a 92% win rate until the one month that erases three years.
 
@@ -42,7 +42,7 @@ A minimum of 30 observations is required; fewer raises an error rather than prod
 
 ---
 
-## Components (QLS-1.0)
+## Components
 
 The composite score is a weighted sum of five components, each in [0, 100].
 
@@ -54,7 +54,7 @@ The composite score is a weighted sum of five components, each in [0, 100].
 | Consistency | 15% | Fraction of rolling quarter-length windows (stepped by a third of a window) with positive mean return. |
 | Sufficiency | 10% | Observations relative to the Minimum Track Record Length for the observed Sharpe, floored at one year. A non-positive Sharpe scores zero. |
 
-All calibration constants are frozen for the lifetime of a methodology version and exposed as constants in `quantlite.score.engine`.
+All calibration constants are frozen for the lifetime of a methodology version and exposed as constants in `quantlite.score.engine`. They are the same in QLS-1.0 and QLS-1.1. The maximum drawdown is measured from the record's starting value, so a loss in the first period counts (QLS-1.0 started its running peak after the first period).
 
 ### Grades
 
@@ -69,7 +69,7 @@ All calibration constants are frozen for the lifetime of a methodology version a
 
 ---
 
-## Integrity checks
+## Integrity Checks
 
 Before scoring, the track record passes through `validate_track_record`. Flags do not reject the record; they cap the composite score and travel with the artifact so a capped score is always explainable.
 
@@ -78,18 +78,20 @@ Before scoring, the track record passes through `validate_track_record`. Flags d
 | `non_finite_values` | critical | NaN or infinite returns |
 | `zero_variance` | critical | Constant returns |
 | `short_record` | critical | Fewer than half a year of observations |
-| `excessive_smoothing` | warning / critical | Lag-1 autocorrelation above 0.30 / 0.50 &mdash; the signature of smoothed or stale marks |
+| `excessive_smoothing` | warning / critical | Lag-1 autocorrelation above 0.30 / 0.50: the signature of smoothed or stale marks |
 | `outlier_dependence` | warning | Top 5 days contribute more than half of all positive log returns |
-| `short_volatility_signature` | warning | Win rate above 85% with skewness below &minus;1 &mdash; the pattern of selling tail risk |
-| `start_date_sensitivity` | warning | Dropping the first 10% of observations halves the Sharpe &mdash; a cherry-picked start date |
+| `short_volatility_signature` | warning | Win rate above 85% with skewness below &minus;1: the pattern of selling tail risk |
+| `start_date_sensitivity` | warning | Dropping the first 10% of observations more than halves the Sharpe, and that opening 10% beat the rest by more than chance explains (Welch's t-test, one-sided, 5% level): a cherry-picked start date |
 
 Any critical flag caps the composite at **40** (at best a D). Any warning caps it at **70** (at best a B).
 
+On records of plain noise the start-date flag is raised 2% to 3% of the time. Under QLS-1.0 it had no test for chance and was raised on about 8%.
+
 ---
 
-## The artifact
+## The Artifact
 
-Every score ships as a `ScoreArtifact`: a portable JSON record containing the methodology version, library version, every scoring parameter, a SHA-256 digest of the canonicalised input returns, the component scores, the integrity flags, and a content hash.
+Every score ships as a `ScoreArtifact`: a portable JSON record containing the methodology version, library version, every scoring parameter, a SHA-256 digest of the canonicalised input returns, the component scores, the integrity flags, and a content hash. A supporting metric with no defined value (the Sharpe ratio of a constant record) is `null`, so the file is valid JSON for any parser.
 
 Canonicalisation rules:
 
@@ -105,27 +107,39 @@ from quantlite.score import verify_artifact
 verify_artifact(artifact_json, returns)  # True only if authentic
 ```
 
-`verify_artifact` confirms that the artifact's hash matches its fields, that the supplied returns match the recorded input digest, and that recomputing the score with the recorded parameters reproduces the score, the components, and the content hash exactly. Tamper with any field &mdash; the score, the grade, a flag &mdash; and verification fails.
+`verify_artifact` confirms that the artifact's hash matches its fields, that the supplied returns match the recorded input digest, and that recomputing under the recorded methodology version and parameters reproduces the score, the grade, the components, the integrity flags and every supporting metric exactly. Tamper with any of them, or with a single return, and verification fails, whether or not the hash is recomputed to match.
 
-Verification is bit-exact within a library version. Methodology versions are frozen: QLS-1.0 results will never change under a QLS-1.0 implementation.
+Verification does not depend on the library version. Methodology versions are frozen, so an artifact issued under QLS-1.0 by QuantLite 1.12.0 verifies under 1.13 and every later release; the test suite holds five such artifacts and checks them on every run. One supporting metric has changed its definition since: the Sharpe ratio, in 1.13. For an artifact issued by an earlier release it is checked against the definition of that time. An artifact from a methodology this release does not compute raises an error: it cannot be checked either way.
 
----
-
-## Determinism guarantees
-
-Same returns, same parameters, same library version: same score, same artifact content hash. Every stochastic step (the bootstrap) is driven by the recorded seed. There is no wall-clock, locale, or platform dependence in the scored fields.
+A verdict says the artifact is what its methodology version computes for those returns. Read the version beside it: QLS-1.0 stays verifiable so that issued scores stand, and new scores are issued under the current version.
 
 ---
 
-## Versioning policy
+## Determinism Guarantees
+
+Same returns, same parameters, same methodology version: same score, grade, components and flags, in every library version. Every stochastic step (the bootstrap) is driven by the recorded seed. There is no wall-clock, locale, or platform dependence in the scored fields.
+
+---
+
+## Versioning Policy
 
 - The methodology version (`QLS-x.y`) is recorded in every artifact.
 - Calibration constants, weights, thresholds, and canonicalisation rules are frozen within a methodology version.
-- Changes to any of these require a new methodology version. Scores from different methodology versions are not comparable and must not be displayed on the same scale without the version label.
+- Changes to any of these require a new methodology version. Scores from different methodology versions must not be displayed on the same scale without the version label.
+- An older version stays computable: `compute_score(returns, methodology="QLS-1.0")`, and `verify_artifact` uses the version recorded in the artifact.
+
+### QLS-1.1
+
+QLS-1.1 is QLS-1.0 with two corrections and no other change. The score is the same under both unless the record's deepest drawdown begins at its very start (2.5% of three-year records of noise) or it carried the start-date flag.
+
+| | QLS-1.0 | QLS-1.1 |
+|---|---|---|
+| Maximum drawdown | Running peak starts after the first period: a record that opens with a 20% loss reports 0.9% | Running peak starts at the record's starting value: the same record reports 20.4% |
+| `start_date_sensitivity` | Raised whenever dropping the first 10% more than halves the Sharpe; about 8% of noise records | Also needs the opening 10% to beat the rest beyond chance; 2% to 3% of noise records |
 
 ---
 
-## What the score is not
+## What The Score Is Not
 
 - **Not a prediction.** It rates the statistical credibility and risk shape of a realised track record, not future returns.
 - **Not unfakeable on self-reported inputs.** `n_trials` and the returns themselves must come from a trusted source (a custodian, an exchange, a verified platform feed) for the score to mean anything. The score makes honest evaluation easy; it cannot make dishonest inputs honest.

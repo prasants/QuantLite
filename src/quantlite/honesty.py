@@ -82,6 +82,7 @@ class HonestyReport(Explainable):
     verdict: str
     notes: tuple[str, ...]
     luck_basis: str = "theory"
+    hurdle_sharpe: float = math.nan
 
     def __repr__(self) -> str:
         return (
@@ -114,19 +115,23 @@ class HonestyReport(Explainable):
                 f"near {self.luck_sharpe:.2f} {basis}; the probability yours is genuine "
                 f"after that deflation is {self.dsr:.0%}."
             )
+        against_luck = self.n_trials > 1 and self.hurdle_sharpe > self.benchmark_sharpe
+        bar = f", against the luck benchmark of {self.hurdle_sharpe:.2f}" if against_luck else ""
         if math.isinf(self.min_track_record_years):
             parts.append(
-                "No track record length makes a Sharpe equal to the benchmark significant."
+                "No track record length makes a Sharpe at or below the luck benchmark significant."
+                if against_luck
+                else "No track record length makes a Sharpe equal to the benchmark significant."
             )
         elif self.years_more_needed > 0:
             parts.append(
-                f"Minimum track record for significance at {self.confidence:.0%}: "
+                f"Minimum track record for significance at {self.confidence:.0%}{bar}: "
                 f"{self.min_track_record_years:.1f} years, {self.years_more_needed:.1f} "
                 "more than you have."
             )
         else:
             parts.append(
-                f"Minimum track record for significance at {self.confidence:.0%}: "
+                f"Minimum track record for significance at {self.confidence:.0%}{bar}: "
                 f"{self.min_track_record_years:.1f} years; you have {self.years:.1f}."
             )
         if not math.isnan(self.pbo):
@@ -242,6 +247,19 @@ def honesty_check(
         On fewer than 30 observations, NaN without ``dropna``, non-finite
         values, constant returns, ``n_trials`` below one, or trial
         returns that are unequal in length or fewer than two.
+
+    Notes
+    -----
+    When more than one strategy was tried, the track record is judged
+    against the luck benchmark (the Sharpe the best of that many no-skill
+    strategies would be expected to show), not against the plain
+    benchmark: the minimum track record, the years still needed and the
+    verdict "supports" all use that bar, reported as ``hurdle_sharpe``.
+    Before QuantLite 1.13 only the "more likely luck" verdict used it, and
+    the track-record test ran against the plain benchmark. The best of 20
+    strategies of pure noise was then told its track record "supports the
+    Sharpe at 95% confidence" 40% of the time; it is now told so about as
+    often as a single series of noise is.
     """
     if int(n_trials) != n_trials or n_trials < 1:
         raise ValueError(f"n_trials must be a positive integer, got {n_trials!r}")
@@ -315,10 +333,15 @@ def honesty_check(
                 "luck and the deflated probability equals the undeflated one."
             )
 
+    # The bar a track record has to clear: the benchmark, or, when several
+    # strategies were tried, what the best of them would show by luck alone,
+    # whichever is higher.
+    hurdle_pp = bench_pp
     if n_trials > 1:
         luck_pp = expected_max_sharpe(n_trials, n, skewness, kurtosis, sharpe_variance)
         luck = luck_pp * math.sqrt(freq)
         dsr = deflated_sharpe_ratio(sharpe_pp, n_trials, n, skewness, kurtosis, sharpe_variance)
+        hurdle_pp = max(bench_pp, luck_pp)
     else:
         luck = math.nan
         dsr = psr
@@ -330,8 +353,12 @@ def honesty_check(
             "The Sharpe equals the benchmark exactly, so the minimum track record "
             "length is undefined."
         )
+    elif sharpe_pp <= hurdle_pp:
+        # At or below the bar: no length of this performance clears it.
+        mtrl_years = math.inf
+        years_more = math.inf
     else:
-        mtrl_obs = min_track_record_length(sharpe_pp, bench_pp, confidence, skewness, kurtosis)
+        mtrl_obs = min_track_record_length(sharpe_pp, hurdle_pp, confidence, skewness, kurtosis)
         mtrl_years = mtrl_obs / freq
         years_more = max(0.0, (mtrl_obs - n) / freq)
 
@@ -366,9 +393,14 @@ def honesty_check(
             "Verdict: likely overfit; the in-sample winner is more often than not an "
             "out-of-sample loser."
         )
-    elif n_trials > 1 and dsr < 0.5:
+    elif n_trials > 1 and (dsr < 0.5 or math.isinf(years_more)):
         verdict = (
             "Verdict: more likely luck than skill, given how many strategies were tried."
+        )
+    elif years_more > 0 and n_trials > 1:
+        verdict = (
+            f"Verdict: not yet significant once the {n_trials} strategies tried are allowed "
+            f"for; {years_more:.1f} more years of this performance are needed."
         )
     elif years_more > 0:
         verdict = (
@@ -409,4 +441,5 @@ def honesty_check(
         verdict=verdict,
         notes=tuple(notes),
         luck_basis=luck_basis,
+        hurdle_sharpe=hurdle_pp * math.sqrt(freq),
     )

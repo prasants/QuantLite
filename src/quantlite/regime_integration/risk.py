@@ -23,9 +23,8 @@ __all__ = [
 
 
 def _to_array(returns: np.ndarray | pd.Series | list[float]) -> np.ndarray:
-    """Coerce returns to a clean float64 array, dropping NaNs."""
-    arr = np.asarray(returns, dtype=float)
-    return arr[~np.isnan(arr)]
+    """Coerce returns to a float64 array (NaNs kept)."""
+    return np.asarray(returns, dtype=float)
 
 
 def _to_regime_array(
@@ -33,6 +32,28 @@ def _to_regime_array(
 ) -> np.ndarray:
     """Coerce regimes to a numpy array."""
     return np.asarray(regimes)
+
+
+def _aligned(
+    returns: np.ndarray | pd.Series | list[float],
+    regimes: np.ndarray | pd.Series | list[Any],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return (returns, regimes) with NaN returns dropped from both together.
+
+    The lengths are checked before anything is dropped, so a missing value
+    is never reported as a length mismatch.
+
+    Raises:
+        ValueError: If returns and regimes have different lengths.
+    """
+    arr = _to_array(returns)
+    reg = _to_regime_array(regimes)
+    if len(arr) != len(reg):
+        raise ValueError(
+            f"returns ({len(arr)}) and regimes ({len(reg)}) must have the same length"
+        )
+    keep = ~np.isnan(arr)
+    return arr[keep], reg[keep]
 
 
 def regime_conditional_var(
@@ -44,6 +65,8 @@ def regime_conditional_var(
 
     For each unique regime label, the historical VaR is computed at the
     given confidence level using only observations belonging to that regime.
+
+    A NaN return is dropped together with its regime label.
 
     Args:
         returns: Simple periodic returns.
@@ -57,12 +80,7 @@ def regime_conditional_var(
     Raises:
         ValueError: If *returns* and *regimes* have different lengths.
     """
-    arr = _to_array(returns)
-    reg = _to_regime_array(regimes)
-    if len(arr) != len(reg):
-        raise ValueError(
-            f"returns ({len(arr)}) and regimes ({len(reg)}) must have the same length"
-        )
+    arr, reg = _aligned(returns, regimes)
 
     result: dict[str, float] = {}
     for label in np.unique(reg):
@@ -83,6 +101,7 @@ def regime_conditional_cvar(
     """Compute Conditional Value at Risk (Expected Shortfall) per regime.
 
     For each regime, CVaR is the mean of returns below the VaR threshold.
+    A NaN return is dropped together with its regime label.
 
     Args:
         returns: Simple periodic returns.
@@ -95,12 +114,7 @@ def regime_conditional_cvar(
     Raises:
         ValueError: If *returns* and *regimes* have different lengths.
     """
-    arr = _to_array(returns)
-    reg = _to_regime_array(regimes)
-    if len(arr) != len(reg):
-        raise ValueError(
-            f"returns ({len(arr)}) and regimes ({len(reg)}) must have the same length"
-        )
+    arr, reg = _aligned(returns, regimes)
 
     result: dict[str, float] = {}
     for label in np.unique(reg):
@@ -122,28 +136,38 @@ def regime_risk_summary(
     returns: np.ndarray | pd.Series | list[float],
     regimes: np.ndarray | pd.Series | list[Any],
     alpha: float = 0.05,
+    *,
+    freq: int = 252,
 ) -> dict[str, dict[str, float]]:
     """One-call risk summary per regime, plus overall.
 
     Computes VaR, CVaR, annualised volatility, skewness, and kurtosis
-    for each regime and for the full sample.
+    for each regime and for the full sample. A NaN return is dropped
+    together with its regime label.
 
     Args:
         returns: Simple periodic returns.
         regimes: Regime labels, same length as *returns*.
         alpha: Significance level for VaR and CVaR.
+        freq: Periods per year, used to annualise the volatility (252 for
+            daily data, 12 for monthly).
 
     Returns:
         Dictionary of dictionaries. Outer keys are regime labels plus
         ``"overall"``. Inner keys: ``"var"``, ``"cvar"``, ``"volatility"``,
-        ``"skewness"``, ``"kurtosis"``, ``"count"``.
+        ``"skewness"``, ``"kurtosis"``, ``"count"``. ``"volatility"`` is
+        annualised (the standard deviation per period times
+        ``sqrt(freq)``), whereas ``regimes.conditional.conditional_metrics``
+        reports it per period. ``"kurtosis"`` is excess kurtosis (0 for a
+        normal distribution).
+
+    Raises:
+        ValueError: If returns and regimes differ in length, or ``freq`` is
+            below 1.
     """
-    arr = _to_array(returns)
-    reg = _to_regime_array(regimes)
-    if len(arr) != len(reg):
-        raise ValueError(
-            f"returns ({len(arr)}) and regimes ({len(reg)}) must have the same length"
-        )
+    if freq < 1:
+        raise ValueError(f"freq must be a positive number of periods per year, got {freq}.")
+    arr, reg = _aligned(returns, regimes)
 
     def _compute_stats(r: np.ndarray) -> dict[str, float]:
         if len(r) < 2:
@@ -161,7 +185,7 @@ def regime_risk_summary(
         return {
             "var": var_val,
             "cvar": cvar_val,
-            "volatility": float(np.std(r, ddof=1) * np.sqrt(252)),
+            "volatility": float(np.std(r, ddof=1) * np.sqrt(freq)),
             "skewness": float(stats.skew(r)),
             "kurtosis": float(stats.kurtosis(r)),
             "count": float(len(r)),

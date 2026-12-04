@@ -182,6 +182,8 @@ def merton_jump_diffusion(
     steps: int = 252,
     rng_seed: int | None = None,
     return_as: str = "array",
+    *,
+    compensated: bool = False,
 ) -> np.ndarray | pd.Series:
     """Simulate a Merton jump-diffusion price path.
 
@@ -190,7 +192,10 @@ def merton_jump_diffusion(
 
     Args:
         S0: Initial price.
-        mu: Annualised drift.
+        mu: Annualised drift. With ``compensated=False`` it is the drift
+            of the continuous part only, and the expected price grows at
+            ``mu + lamb * kappa``. With ``compensated=True`` it is the
+            expected growth of the price, ``E[S_T] = S0 * exp(mu * T)``.
         sigma: Annualised diffusion volatility.
         lamb: Jump intensity (expected jumps per year).
         jump_mean: Mean of log-jump size.
@@ -199,12 +204,25 @@ def merton_jump_diffusion(
         steps: Number of time steps.
         rng_seed: Seed for reproducibility.
         return_as: ``"array"`` or ``"series"``.
+        compensated: If ``True``, subtract ``lamb * kappa`` from the
+            drift, where ``kappa = exp(jump_mean + jump_std**2 / 2) - 1``
+            is the expected jump size in price terms, so that ``mu`` is
+            the expected growth rate of the price (Merton, 1976). If
+            ``False`` (the default) the paths are the same as in earlier
+            versions.
 
     Returns:
         Price path of length ``steps + 1``.
 
     Raises:
         ValueError: If ``steps < 1``.
+
+    Notes:
+        Before QuantLite 1.13 there was no compensator, so ``mu`` was not
+        the expected growth of the price. With ``mu=0.10``, 3 jumps a year
+        and a mean jump of -5% the expected price grew at about -3% a year,
+        not +10%. The default ``compensated=False`` keeps those paths
+        unchanged.
     """
     if steps < 1:
         raise ValueError("steps must be >= 1")
@@ -214,7 +232,10 @@ def merton_jump_diffusion(
     dW = rng.normal(0, np.sqrt(dt), size=steps)
     N_jumps = rng.poisson(lamb * dt, size=steps)
 
-    log_increments = (mu - 0.5 * sigma**2) * dt + sigma * dW
+    drift = mu - 0.5 * sigma**2
+    if compensated:
+        drift -= lamb * (np.exp(jump_mean + 0.5 * jump_std**2) - 1.0)
+    log_increments = drift * dt + sigma * dW
     for t in range(steps):
         if N_jumps[t] > 0:
             log_increments[t] += np.sum(rng.normal(jump_mean, jump_std, N_jumps[t]))

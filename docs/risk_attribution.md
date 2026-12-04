@@ -78,7 +78,7 @@ for asset, m in sorted(marg.items(), key=lambda x: -abs(x[1])):
 
 ### `factor_attribution(returns_df, weights, factor_returns, alpha)`
 
-Decomposes portfolio risk into systematic factor contributions and idiosyncratic residual. If no factor returns are provided, synthetic market, size, value, and momentum factors are constructed from the cross-section.
+Decomposes portfolio risk into systematic factor contributions and idiosyncratic residual. If no factor returns are provided, market, size, value, and momentum factors are constructed from the cross-section. Those default factors describe the sample in hand: the assets are sorted on full-sample volatility, full-sample mean return and the last 60 periods' mean return, so they are not signals known at the time. The contributions are an Euler allocation of the portfolio variance, including the covariance between factors, and add up to it exactly.
 
 ```python
 from quantlite.explain.attribution import factor_attribution

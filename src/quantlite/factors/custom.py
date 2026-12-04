@@ -223,6 +223,12 @@ def factor_portfolio(returns_df, factor_values, n_quantiles=5):
         Keys: quantile_returns (dict mapping quantile number to mean return),
         spread (top minus bottom quantile return), n_quantiles,
         monotonic (bool, whether returns increase monotonically).
+
+    Raises
+    ------
+    ValueError
+        If there are fewer assets than quantiles, because an asset would
+        then sit in more than one quantile.
     """
     if isinstance(returns_df, pd.DataFrame):
         mean_returns = returns_df.mean().values
@@ -231,6 +237,11 @@ def factor_portfolio(returns_df, factor_values, n_quantiles=5):
 
     factor_vals = np.asarray(factor_values, dtype=float)
     n_assets = len(factor_vals)
+    if n_assets < n_quantiles:
+        raise ValueError(
+            f"factor_portfolio needs at least as many assets as quantiles: got {n_assets} "
+            f"assets and n_quantiles={n_quantiles}. Lower n_quantiles to {n_assets} or fewer."
+        )
 
     # Sort assets by factor value
     sorted_idx = np.argsort(factor_vals)

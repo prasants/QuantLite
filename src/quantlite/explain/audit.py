@@ -6,6 +6,7 @@ resulting weights, and rationale. Exportable as JSON, markdown, or HTML.
 
 from __future__ import annotations
 
+import html as _html
 import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -92,6 +93,12 @@ class AuditTrail:
 
         Returns:
             The created ``AuditEntry``.
+
+        Notes:
+            The automatic rationale quotes each weight itself. Before
+            QuantLite 1.13 it quoted the weight divided by the sum of the
+            weights, so weights of 0.3 and 0.3 (the rest in cash) read
+            "allocated 50.0%".
         """
         # Build input summary
         input_summary: dict[str, Any] = {}
@@ -198,13 +205,17 @@ class AuditTrail:
     def to_html(self) -> str:
         """Export the full audit trail as HTML.
 
+        Every value that comes from the caller (trail name, method, asset
+        names, rationale, timestamp) is escaped with ``html.escape``.
+
         Returns:
             HTML string.
         """
+        esc = _html.escape
         html = [
             "<!DOCTYPE html>",
             "<html><head>",
-            f"<title>Audit Trail: {self.name}</title>",
+            f"<title>Audit Trail: {esc(str(self.name))}</title>",
             "<style>",
             "body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; "
             "max-width: 800px; margin: 2em auto; color: #333; }",
@@ -214,17 +225,20 @@ class AuditTrail:
             "tr:nth-child(even) { background: #f9f9f9; }",
             ".positive { color: #59A14F; } .negative { color: #E15759; }",
             "</style></head><body>",
-            f"<h1>Audit Trail: {self.name}</h1>",
+            f"<h1>Audit Trail: {esc(str(self.name))}</h1>",
         ]
 
         for i, entry in enumerate(self.entries, 1):
-            html.append(f"<h2>Decision {i} &mdash; {entry.timestamp}</h2>")
-            html.append(f"<p><strong>Method:</strong> {entry.method}</p>")
+            html.append(f"<h2>Decision {i}: {esc(str(entry.timestamp))}</h2>")
+            html.append(f"<p><strong>Method:</strong> {esc(str(entry.method))}</p>")
 
             html.append("<table><tr><th>Asset</th><th>Weight</th><th>Rationale</th></tr>")
             for asset, w in sorted(entry.weights.items(), key=lambda x: -x[1]):
                 reason = entry.rationale.get(asset, "")
-                html.append(f"<tr><td>{asset}</td><td>{w:.4f}</td><td>{reason}</td></tr>")
+                html.append(
+                    f"<tr><td>{esc(str(asset))}</td><td>{esc(f'{w:.4f}')}</td>"
+                    f"<td>{esc(str(reason))}</td></tr>"
+                )
             html.append("</table>")
 
         html.append("</body></html>")
@@ -239,13 +253,12 @@ def _auto_rationale(
 ) -> dict[str, str]:
     """Generate automatic rationale for each weight."""
     rationale = {}
-    total_w = sum(weights.values())
     vols = input_summary.get("volatilities", {})
     means = input_summary.get("mean_returns", {})
 
     for asset, w in weights.items():
         parts = []
-        pct = w / total_w * 100 if total_w > 0 else 0
+        pct = w * 100
 
         if "parity" in method.lower():
             vol = vols.get(asset)

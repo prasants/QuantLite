@@ -1,12 +1,15 @@
 """PDF renderer for tearsheet reports.
 
 Converts HTML tearsheet output to PDF using weasyprint when available.
-Falls back to a simple matplotlib-based multi-page PDF otherwise.
+Without it, writes a one-page placeholder PDF and warns that the file is
+not the report.
 """
 
 from __future__ import annotations
 
 import importlib
+import textwrap
+import warnings
 
 __all__ = ["render_pdf"]
 
@@ -33,16 +36,23 @@ def render_pdf(
 ) -> None:
     """Render an HTML tearsheet to PDF.
 
-    Uses weasyprint if available; otherwise falls back to a minimal
-    matplotlib-based PDF with a notice that full rendering requires
-    weasyprint.
+    Uses weasyprint if available. Otherwise it writes a one-page
+    placeholder PDF, so the call does not crash, and emits a
+    ``UserWarning`` saying that the file is a placeholder and not the
+    report.
 
     Args:
         html_content: Complete HTML document string.
         output_path: File path for the output PDF.
 
-    Raises:
-        RuntimeError: If neither weasyprint nor matplotlib can produce output.
+    Warns:
+        UserWarning: If weasyprint or its system library is missing, so
+            the PDF written is a placeholder.
+
+    Notes:
+        Before QuantLite 1.13 a missing weasyprint library wrote the
+        placeholder and returned without a message, so
+        ``tearsheet(save="x.pdf")`` looked as if it had worked.
     """
     if _weasyprint_available():
         import weasyprint  # type: ignore[import-untyped]
@@ -52,10 +62,17 @@ def render_pdf(
         return
 
     _fallback_pdf(output_path)
+    warnings.warn(_PLACEHOLDER_SENTENCE, UserWarning, stacklevel=2)
+
+
+_PLACEHOLDER_SENTENCE = (
+    "This PDF is a placeholder and not the report, because weasyprint or its system "
+    "library (pango) is not installed; save with an .html file name to get the full report."
+)
 
 
 def _fallback_pdf(output_path: str) -> None:
-    """Create a minimal fallback PDF using matplotlib.
+    """Create a one-page placeholder PDF using matplotlib.
 
     Args:
         output_path: File path for the output PDF.
@@ -75,8 +92,8 @@ def _fallback_pdf(output_path: str) -> None:
         )
         ax.text(
             0.5, 0.45,
-            "Install weasyprint for full PDF rendering:\n"
-            "pip install quantlite[pdf]",
+            textwrap.fill(_PLACEHOLDER_SENTENCE, 60)
+            + "\n\nFor PDF rendering install weasyprint:\npip install quantlite[pdf]",
             transform=ax.transAxes,
             ha="center", va="center",
             fontsize=12, color="#666",

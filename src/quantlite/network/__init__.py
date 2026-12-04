@@ -53,43 +53,65 @@ def correlation_network(returns_df, threshold=0.5):
 def eigenvector_centrality(adjacency_matrix, max_iter=100):
     """Compute eigenvector centrality for each node.
 
-    Nodes connected to other important nodes score higher. Uses
-    power iteration on the absolute values of the adjacency matrix.
+    Nodes connected to other important nodes score higher. The scores are
+    the entries of the eigenvector of the largest eigenvalue of the absolute
+    values of the adjacency matrix.
+
+    A symmetric matrix is solved with a symmetric eigendecomposition. A
+    non-symmetric matrix uses power iteration on ``A + I``, which has the
+    same leading eigenvector as ``A`` and does not oscillate on bipartite
+    graphs. If the largest eigenvalue is repeated (a disconnected graph) the
+    eigenvector is not unique; the result is then the limit of power iteration
+    on ``A + I`` from a uniform start.
 
     Parameters
     ----------
     adjacency_matrix : array-like
         Square adjacency matrix (symmetric for undirected networks).
     max_iter : int, optional
-        Maximum number of iterations (default 100).
+        Maximum number of power iterations, used for a non-symmetric matrix
+        or a repeated largest eigenvalue (default 100).
 
     Returns
     -------
     numpy.ndarray
         Array of centrality scores, normalised to sum to 1.
+
+    Notes
+    -----
+    Before QuantLite 1.13 power iteration ran on ``A`` itself from a uniform
+    start, which oscillates on bipartite graphs: a 5-node star returned 0.2
+    for every node, where the hub scores 1/3 and each leaf 1/6.
     """
     A = np.abs(np.asarray(adjacency_matrix, dtype=float))
     n = A.shape[0]
     if n == 0:
         return np.array([])
+    if not np.any(A):
+        return np.ones(n) / n
 
-    # Power iteration
+    if np.allclose(A, A.T):
+        eigenvalues, eigenvectors = np.linalg.eigh((A + A.T) / 2)
+        repeated = n > 1 and eigenvalues[-1] - eigenvalues[-2] < 1e-10 * max(
+            1.0, abs(eigenvalues[-1])
+        )
+        if not repeated:
+            x = np.abs(eigenvectors[:, -1])
+            return np.asarray(x / x.sum())
+
+    # Power iteration on A + I from a uniform start.
+    shifted = A + np.eye(n)
     x = np.ones(n) / n
     for _ in range(max_iter):
-        x_new = A @ x
-        norm = np.linalg.norm(x_new)
-        if norm < 1e-15:
-            return np.ones(n) / n
-        x_new = x_new / norm
+        x_new = shifted @ x
+        x_new = x_new / np.linalg.norm(x_new)
         if np.allclose(x, x_new, atol=1e-10):
+            x = x_new
             break
         x = x_new
 
-    # Normalise to sum to 1
-    total = x.sum()
-    if total > 0:
-        x = x / total
-    return x
+    x = np.abs(x)
+    return np.asarray(x / x.sum())
 
 
 def cascade_simulation(
@@ -102,14 +124,16 @@ def cascade_simulation(
     """Simulate shock propagation through a network.
 
     At each round, shocked nodes transmit
-    (shock * propagation_factor * edge_weight) to their neighbours.
+    (shock * propagation_factor * edge_weight) to their neighbours. A shock
+    is passed back to the node it came from along the same edge, so a
+    shock can return to its origin in a later round.
 
     Parameters
     ----------
     adjacency_matrix : array-like
         Square adjacency matrix with edge weights.
     shock_node : int
-        Index of the initially shocked node.
+        Index of the initially shocked node, from 0 to n - 1.
     shock_magnitude : float, optional
         Initial shock magnitude (default -0.5).
     propagation_factor : float, optional
@@ -122,9 +146,25 @@ def cascade_simulation(
     dict
         Dictionary with 'per_round' (list of arrays, one per round)
         and 'final_state' (array of cumulative impact per node).
+
+    Raises
+    ------
+    ValueError
+        If ``shock_node`` is outside ``0 .. n - 1``.
+
+    Notes
+    -----
+    Before QuantLite 1.13 a negative ``shock_node`` was accepted and
+    shocked a node counted from the end: ``shock_node=-1`` shocked the last
+    node without any message.
     """
     A = np.abs(np.asarray(adjacency_matrix, dtype=float))
     n = A.shape[0]
+    if not 0 <= int(shock_node) < n:
+        raise ValueError(
+            f"shock_node={shock_node} is outside the network, which has {n} nodes. "
+            f"Pass an index from 0 to {n - 1}."
+        )
     state = np.zeros(n)
     state[shock_node] = shock_magnitude
     cumulative = state.copy()
@@ -161,12 +201,21 @@ def community_detection(adjacency_matrix, n_communities=None):
         Square adjacency matrix (symmetric).
     n_communities : int or None, optional
         Number of communities. If None, uses the eigengap heuristic
-        (default None).
+        on the normalised Laplacian (default None): gaps below 1e-8 count
+        as zero, and the number of communities is the position of the largest
+        of the first ``n // 2 + 1`` gaps. A connected graph with no clear
+        structure comes back as one community.
 
     Returns
     -------
     numpy.ndarray
         Array of integer community labels, one per node.
+
+    Notes
+    -----
+    Before QuantLite 1.13 the eigengap rule skipped the first gap, so a
+    connected graph of three or more nodes was never returned as one
+    community: the complete graph on 8 nodes came back as 7 groups.
     """
     A = np.abs(np.asarray(adjacency_matrix, dtype=float))
     n = A.shape[0]
@@ -188,8 +237,14 @@ def community_detection(adjacency_matrix, n_communities=None):
         if near_zero >= 2:
             n_communities = near_zero
         else:
-            gaps = np.diff(eigenvalues[:min(n, 10)])
-            n_communities = int(np.argmax(gaps[1:]) + 2) if len(gaps) > 1 else 1
+            degree = A.sum(axis=1)
+            has_edges = degree > 0
+            inv_sqrt = np.where(has_edges, 1.0 / np.sqrt(np.where(has_edges, degree, 1.0)), 0.0)
+            norm_lap = np.diag(has_edges.astype(float)) - inv_sqrt[:, None] * A * inv_sqrt[None, :]
+            norm_eigs = np.sort(linalg.eigvalsh(norm_lap))
+            gaps = np.diff(norm_eigs)[: n // 2 + 1]
+            gaps = np.where(gaps < 1e-8, 0.0, gaps)
+            n_communities = int(np.argmax(gaps)) + 1
 
     n_communities = min(n_communities, n)
 

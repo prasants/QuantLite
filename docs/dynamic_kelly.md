@@ -37,7 +37,7 @@ print(f"Optimal Kelly: {f:.3f}")
 
 ---
 
-### `fractional_kelly(returns, fraction_of_kelly=0.5, max_fraction=5.0)`
+### `fractional_kelly(returns, fraction_of_kelly=0.5, max_fraction=5.0, *, freq=252)`
 
 Compute a fractional Kelly allocation and simulate the equity curve.
 
@@ -50,7 +50,7 @@ print(f"Max drawdown: {half.max_drawdown:.2%}")
 print(f"Final wealth: {half.final_wealth:.2f}")
 ```
 
-**Returns:** `KellyResult` with `fraction`, `equity_curve`, `max_drawdown`, `final_wealth`, `cagr`, `method`.
+**Returns:** `KellyResult` with `fraction`, `equity_curve`, `max_drawdown`, `final_wealth`, `cagr`, `method`. `freq` is the number of periods per year used for `cagr` (252 daily, 52 weekly, 12 monthly). It used to be fixed at 252: 52 weekly returns compounding to 1.787 reported a CAGR of 15.65 where 0.787 is right.
 
 ---
 
@@ -64,11 +64,11 @@ from quantlite.portfolio.dynamic_kelly import rolling_kelly
 fracs, equity = rolling_kelly(returns, window=126)
 ```
 
-**Returns:** Tuple of `(kelly_fractions, equity_curve)` arrays.
+**Returns:** Tuple of `(kelly_fractions, equity_curve)` arrays. The fraction for period `t` is estimated from the `window` returns strictly before `t`; until `window` returns exist it is 0 (not invested). It used to use the first `window` returns, which had not happened yet.
 
 ---
 
-### `kelly_with_drawdown_control(returns, fraction_of_kelly=0.5, max_drawdown_threshold=-0.15, drawdown_reduction=0.5, window=126, max_fraction=5.0)`
+### `kelly_with_drawdown_control(returns, fraction_of_kelly=0.5, max_drawdown_threshold=-0.15, drawdown_reduction=0.5, window=126, max_fraction=5.0, *, freq=252)`
 
 Kelly sizing with a maximum drawdown circuit breaker.
 
@@ -90,6 +90,8 @@ print(f"Max DD: {result.max_drawdown:.2%}")
 |------|------|-------------|
 | `max_drawdown_threshold` | `float` | DD level that triggers the breaker (negative) |
 | `drawdown_reduction` | `float` | Multiplicative reduction when breaker fires |
+| `window` | `int` | Rolling window for the Kelly estimate; the position is 0 until `window` returns exist |
+| `freq` | `int` | Periods per year for `cagr` (keyword-only, default 252) |
 
 ---
 

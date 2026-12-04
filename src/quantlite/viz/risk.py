@@ -108,6 +108,43 @@ def plot_tail_distribution(
     return fig, ax
 
 
+def _return_level_se(gpd_fit: GPDFit, periods: np.ndarray) -> np.ndarray:
+    """Delta-method standard error of the GPD return level (Coles 2001, 4.3.3).
+
+    The level is ``x_m = u + (sigma / xi) ((m zeta)^xi - 1)``, with ``zeta``
+    the exceedance probability. The parameters ``(sigma, xi)`` have the
+    asymptotic maximum-likelihood covariance for ``k`` exceedances,
+    ``Var(xi) = (1 + xi)^2 / k``, ``Var(sigma) = 2 sigma^2 (1 + xi) / k`` and
+    ``Cov(xi, sigma) = -sigma (1 + xi) / k``, and ``zeta`` has variance
+    ``zeta (1 - zeta) / n``, independent of the other two.
+    """
+    xi, sigma = float(gpd_fit.shape), float(gpd_fit.scale)
+    k, n = float(gpd_fit.n_exceedances), float(gpd_fit.n_total)
+    zeta = k / n
+    a = np.log(periods * zeta)  # ln(m zeta)
+    if abs(xi) < 1e-6:
+        # limits of the derivatives as xi tends to zero
+        d_zeta = np.full_like(a, sigma / zeta)
+        d_sigma = a
+        d_xi = sigma * a**2 / 2.0
+    else:
+        mz_xi = np.exp(xi * a)  # (m zeta)^xi
+        d_zeta = sigma * mz_xi / zeta
+        d_sigma = np.expm1(xi * a) / xi
+        d_xi = sigma * (xi * a * mz_xi - np.expm1(xi * a)) / xi**2
+    var_xi = (1.0 + xi) ** 2 / k
+    var_sigma = 2.0 * sigma**2 * (1.0 + xi) / k
+    cov = -sigma * (1.0 + xi) / k
+    var_zeta = zeta * (1.0 - zeta) / n
+    var = (
+        d_zeta**2 * var_zeta
+        + d_sigma**2 * var_sigma
+        + d_xi**2 * var_xi
+        + 2.0 * d_sigma * d_xi * cov
+    )
+    return np.sqrt(np.maximum(var, 0.0))
+
+
 def plot_return_levels(
     gpd_fit: GPDFit,
     max_period: int = 10000,
@@ -117,14 +154,34 @@ def plot_return_levels(
 ) -> tuple[Figure, Axes]:
     """Plot return levels against return periods with confidence bands.
 
+    The 95% band is the level plus and minus 1.96 delta-method standard
+    errors (Coles 2001, section 4.3.3), using the asymptotic covariance of
+    the maximum-likelihood GPD estimates and the sampling variance of the
+    exceedance rate. The band widens with the return period when the shape
+    is positive. When the shape is at or below -0.5 that covariance does
+    not apply, so no band is drawn and a note on the chart says so. The
+    curve starts at the shortest return period the GPD supports, which is
+    one over the exceedance rate, or 10 if that is longer.
+
     Args:
         gpd_fit: Fitted GPD from ``fit_gpd``.
         max_period: Maximum return period to plot.
         n_points: Number of points on the curve.
         figsize: Figure size.
+        backend: Must be ``"matplotlib"``.
 
     Returns:
         Tuple of (Figure, Axes).
+
+    Raises:
+        ValueError: If ``max_period`` is shorter than the shortest return
+            period the GPD supports.
+
+    Notes:
+        Before QuantLite 1.13 the band was the level plus and minus
+        1.96 sigma / sqrt(k), the same width at every return period (about
+        0.0028 either side for sigma 0.01 and 50 exceedances), although the
+        uncertainty of a return level grows with the period.
     """
     require_matplotlib(backend)
 
@@ -133,17 +190,29 @@ def plot_return_levels(
     apply_few_theme()
     fig, ax = plt.subplots(1, 1, figsize=figsize)
 
-    periods = np.logspace(1, np.log10(max_period), n_points)
-    levels = [calc_return_level(gpd_fit, rp) for rp in periods]
+    zeta = gpd_fit.n_exceedances / gpd_fit.n_total
+    shortest = max(10.0, 1.0 / zeta)
+    if max_period < shortest:
+        raise ValueError(
+            f"max_period={max_period:g} is shorter than {shortest:.4g}, the shortest return "
+            "period the fitted GPD supports. Raise max_period or refit with a lower threshold."
+        )
+    periods = np.logspace(np.log10(shortest), np.log10(max_period), n_points)
+    levels = np.array([calc_return_level(gpd_fit, rp) for rp in periods])
 
     ax.plot(periods, levels, color=FEW_PALETTE["primary"], linewidth=2)
 
-    # Approximate confidence band using delta method
-    _xi, sigma = gpd_fit.shape, gpd_fit.scale
-    se_factor = sigma / np.sqrt(gpd_fit.n_exceedances)
-    upper = [lv + 1.96 * se_factor for lv in levels]
-    lower = [lv - 1.96 * se_factor for lv in levels]
-    ax.fill_between(periods, lower, upper, alpha=0.15, color=FEW_PALETTE["primary"])
+    # 95% band from the delta method; undefined for shape <= -0.5
+    if gpd_fit.shape > -0.5:
+        se = _return_level_se(gpd_fit, periods)
+        ax.fill_between(periods, levels - 1.96 * se, levels + 1.96 * se,
+                        alpha=0.15, color=FEW_PALETTE["primary"])
+    else:
+        ax.text(0.02, 0.97,
+                "No confidence band: the shape is -0.5 or lower, where the\n"
+                "asymptotic covariance of the estimates does not apply.",
+                transform=ax.transAxes, fontsize=8, va="top",
+                color=FEW_PALETTE["grey_dark"])
 
     ax.set_xscale("log")
     ax.set_xlabel("Return period (observations)")
@@ -152,7 +221,7 @@ def plot_return_levels(
 
     # Annotate key return levels
     for rp_label in [100, 1000, 5000]:
-        if rp_label <= max_period:
+        if shortest <= rp_label <= max_period:
             rl = calc_return_level(gpd_fit, rp_label)
             ax.plot(rp_label, rl, "o", color=FEW_PALETTE["negative"], markersize=5)
             direct_label(ax, rp_label * 1.1, rl, f"1-in-{rp_label}: {rl:.4f}",
@@ -168,6 +237,10 @@ def plot_drawdown(
     backend: str = "matplotlib",
 ) -> tuple[Figure, Axes]:
     """Plot an underwater (drawdown) chart with duration annotations.
+
+    The note on the chart gives the depth of the worst drawdown and its
+    length from the peak to the trough. This is not the time under water
+    until recovery that the report's drawdown table calls duration.
 
     Args:
         returns: Simple periodic returns.
@@ -194,7 +267,7 @@ def plot_drawdown(
     # Annotate the maximum drawdown
     dd_info = max_drawdown_duration(arr)
     ax.annotate(
-        f"Max DD: {dd_info.max_drawdown:.2%}\nDuration: {dd_info.duration} periods",
+        f"Max DD: {dd_info.max_drawdown:.2%}\npeak to trough: {dd_info.duration} periods",
         xy=(dd_info.end_idx, dd_info.max_drawdown),
         xytext=(dd_info.end_idx + len(arr) * 0.05, dd_info.max_drawdown * 0.7),
         fontsize=9,
@@ -266,7 +339,7 @@ def plot_risk_dashboard(
         f"VaR (95%):      {var95:.4f}",
         f"CVaR (95%):     {cvar95:.4f}",
         f"Max Drawdown:   {dd_info.max_drawdown:.4f}",
-        f"DD Duration:    {dd_info.duration} periods",
+        f"DD peak-trough: {dd_info.duration} periods",
     ]
     if moments:
         lines += [
@@ -321,16 +394,32 @@ def plot_var_comparison(
         returns: Simple periodic returns.
         alpha: Tail probability (0.05 for 95% VaR).
         methods: VaR methods to compare. Defaults to historical,
-            parametric, Cornish-Fisher, and EVT.
+            parametric, Cornish-Fisher, and EVT. With the default set,
+            EVT is left out, and a note on the chart says why, when the
+            sample cannot support it (fewer than 10 losses beyond the
+            90th percentile, or ``alpha`` of 0.10 or more).
         figsize: Figure size in inches.
 
     Returns:
         Tuple of (Figure, Axes).
+
+    Raises:
+        ValueError: If a method named in ``methods`` cannot be estimated
+            on this sample.
     """
     apply_few_theme()
     arr = _clean(returns)
+    left_out = ""
     if methods is None:
-        methods = ["historical", "parametric", "cornish-fisher", "evt"]
+        methods = ["historical", "parametric", "cornish-fisher"]
+        try:
+            value_at_risk(arr, alpha=alpha, method="evt")
+            methods.append("evt")
+        except ValueError:
+            left_out = (
+                "EVT left out: it needs 10 or more losses beyond the 90th percentile "
+                "and a tail probability below 10%."
+            )
     losses = [abs(value_at_risk(arr, alpha=alpha, method=m)) for m in methods]
     tail = abs(cvar(arr, alpha=alpha))
 
@@ -353,7 +442,10 @@ def plot_var_comparison(
     ax.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f"{v:.0%}" if v >= 0.01 else f"{v:.1%}"))
     ax.set_xlabel("loss threshold per period")
     ax.set_title(f"{1 - alpha:.0%} VaR by method", loc="left")
-    fig.tight_layout()
+    if left_out:
+        fig.text(0.01, 0.01, left_out, ha="left", va="bottom", fontsize=8,
+                 color=FEW_PALETTE["grey_mid"])
+    fig.tight_layout(rect=(0, 0.04, 1, 1) if left_out else None)
     return fig, ax
 
 
@@ -446,7 +538,7 @@ def plot_gpd_fit(
     direct_label(ax, float(excess[0]), float(empirical[0]), "  observed",
                  colour=FEW_PALETTE["grey_mid"], va="bottom")
     ax.set_xlabel(f"loss beyond the threshold ({fit.threshold:.2%})")
-    ax.set_ylabel("probability of a larger loss")
+    ax.set_ylabel("probability of a larger loss, given the threshold is exceeded")
     ax.set_title(f"GPD tail fit ({len(excess)} exceedances)", loc="left")
     fig.tight_layout()
     return fig, ax

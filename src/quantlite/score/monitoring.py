@@ -15,10 +15,11 @@ scored over a *trailing* window of recent periods, compared against the
 preceding window of equal length. The two windows are the same size, so the
 comparison is length-fair: any gap reflects a change in performance, not the
 length-dependent sufficiency and Deflated-Sharpe effects that contaminate a
-naive comparison against the full history. When the recent window scores
-materially below the comparable prior window, the record is deteriorating
-*now*, well before the headline grade moves -- which is how deterioration is
-pre-empted rather than discovered after the fact.
+naive comparison against the full history. When the recent window's Sharpe
+ratio is below the comparable prior window's by more than sampling error
+explains, the record is deteriorating *now*, well before the headline grade
+moves -- which is how deterioration is pre-empted rather than discovered
+after the fact.
 
 Every observation appends a :class:`ScoreSnapshot` to an append-only,
 hash-chained :class:`ScoreHistory`: the monitoring analogue of the artifact
@@ -43,14 +44,23 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from enum import Enum
+from statistics import NormalDist
 
 import numpy as np
 
 from .engine import compute_score
-from .provenance import AttestedScore, DataSource, SourceAttestation
+from .integrity import MIN_OBSERVATIONS, ZERO_VARIANCE_EPS
+from .provenance import (
+    AttestedScore,
+    DataSource,
+    FirewallError,
+    SourceAttestation,
+    is_independent,
+)
 
 __all__ = [
     "Cadence",
@@ -118,10 +128,11 @@ class AlertKind(str, Enum):
         The expanding-window score fell by more than the configured
         threshold versus the prior snapshot.
     TRAILING_DIVERGENCE
-        The recent trailing window's annualised Sharpe fell materially below
-        the preceding equal-length window's: the length-fair early-warning
-        signal that recent performance has decayed before the headline number
-        reflects it.
+        The recent trailing window's annualised Sharpe fell below the
+        preceding equal-length window's by at least the configured amount
+        and by more than sampling error explains: the length-fair
+        early-warning signal that recent performance has decayed before the
+        headline number reflects it.
     """
 
     NEW_CRITICAL_FLAG = "new_critical_flag"
@@ -179,6 +190,59 @@ def _canonical_json(payload: dict) -> str:
         Canonical JSON: sorted keys, compact separators.
     """
     return json.dumps(payload, sort_keys=True, separators=(",", ":"))
+
+
+def _sharpe_standard_error(window: np.ndarray, freq: int) -> float | None:
+    """Standard error of a window's annualised Sharpe ratio.
+
+    Uses the large-sample variance of the Sharpe ratio for returns that
+    need not be normal (Mertens, 2002): with per-period Sharpe ``s``,
+    skewness ``g3`` and kurtosis ``g4`` over ``n`` observations,
+    ``Var(s) = (1 - g3 * s + (g4 - 1) / 4 * s**2) / (n - 1)``, which is
+    ``(1 + s**2 / 2) / (n - 1)`` for normal returns. Annualising
+    multiplies the standard error by ``sqrt(freq)``.
+
+    Returns that follow one another (Lo, 2002) make the mean, and so the
+    Sharpe ratio, less certain than that. The variance is therefore
+    multiplied by the Newey-West factor ``1 + 2 * sum((1 - k / (L + 1)) *
+    rho_k)`` over lags ``k = 1..L``, ``L = floor(4 * (n / 100)**(2/9))``,
+    where ``rho_k`` is the window's autocorrelation at lag ``k``. The
+    factor is never taken below 1: sample autocorrelations are noisy,
+    and an alert should not be made easier by them.
+
+    Parameters
+    ----------
+    window : numpy.ndarray
+        Returns in the window.
+    freq : int
+        Periods per year.
+
+    Returns
+    -------
+    float or None
+        The standard error, or None when the window has fewer than three
+        observations or no variation.
+    """
+    n = len(window)
+    if n < 3:
+        return None
+    std = float(np.std(window, ddof=1))
+    if not math.isfinite(std) or std < ZERO_VARIANCE_EPS:
+        return None
+    centred = window - float(np.mean(window))
+    s = float(np.mean(window)) / std
+    g3 = float(np.mean(centred**3)) / std**3
+    g4 = float(np.mean(centred**4)) / std**4
+    variance = (1.0 - g3 * s + (g4 - 1.0) / 4.0 * s * s) / (n - 1)
+    if variance <= 0.0:
+        variance = (1.0 + 0.5 * s * s) / (n - 1)
+    lags = int(math.floor(4.0 * (n / 100.0) ** (2.0 / 9.0)))
+    total = float(np.sum(centred * centred))
+    factor = 1.0
+    for k in range(1, min(lags, n - 1) + 1):
+        rho = float(np.sum(centred[k:] * centred[:-k])) / total
+        factor += 2.0 * (1.0 - k / (lags + 1.0)) * rho
+    return math.sqrt(variance * max(factor, 1.0) * freq)
 
 
 def _critical_flag_codes(attested: AttestedScore) -> tuple[str, ...]:
@@ -408,24 +472,73 @@ class Monitor:
     cadence : Cadence
         Scoring frequency; also sets the annualisation factor.
     source : DataSource
-        Independent origin of the returns (must satisfy the firewall).
+        Independent origin of the returns. It must satisfy the firewall:
+        building a monitor on ``MANAGER_SUBMITTED`` raises
+        :class:`~quantlite.score.provenance.FirewallError`.
     attester : str
         Party vouching for the data; must not be the rated manager.
     account_ref : str
         Reference to the account or strategy at the source.
     trailing_window : int or None
-        Number of recent periods for the trailing score. Defaults to half a
-        year at the cadence's frequency; None or 0 disables divergence.
-        Divergence needs two such windows of history before it can fire.
+        Number of recent periods for the trailing score. None (the
+        default) means half a year at the cadence's frequency, and never
+        fewer than 30 periods, the fewest the engine scores: 126 days,
+        30 weeks, 30 months. 0 disables the trailing score and the
+        divergence alert. Divergence needs two such windows of history
+        before it can fire.
     n_trials : int
         Strategy-trial count passed to the Deflated Sharpe Ratio.
     score_drop_threshold : float
         Expanding-score fall (points) that triggers a SCORE_DROP alert.
     divergence_threshold : float
-        Drop in annualised Sharpe by which the preceding window must exceed
-        the recent window to trigger a TRAILING_DIVERGENCE alert.
+        Smallest drop in annualised Sharpe, from the preceding window to
+        the recent one, that counts as material (default 0.75).
     history : ScoreHistory
         The accumulated snapshot chain.
+    divergence_confidence : float
+        Confidence that a drop is more than sampling error before a
+        TRAILING_DIVERGENCE alert is raised (default 0.95, between 0.5
+        and 1). The drop must be at least ``z`` standard errors of the
+        difference between the two windows' Sharpe ratios, where ``z`` is
+        the one-sided normal quantile of this confidence (1.645 at 0.95).
+        On a record whose performance has not changed, about
+        ``1 - divergence_confidence`` of observations raise the alert.
+        Lower it for an earlier and noisier warning; 0.5 switches the
+        test off and leaves ``divergence_threshold`` alone to decide.
+
+    Raises
+    ------
+    FirewallError
+        If ``source`` is not independent of the rated manager.
+    ValueError
+        If ``divergence_confidence`` is not in [0.5, 1), or
+        ``trailing_window`` is negative or between 1 and 29.
+
+    Notes
+    -----
+    Before QuantLite 1.13 a drop of ``divergence_threshold`` alone raised
+    the alert. Two half-year windows of daily returns each measure an
+    annualised Sharpe ratio with a standard error near 1.4, so their
+    difference passes 0.75 by chance about 35% of the time: on any one
+    observation, a third of records with a constant edge raised the
+    alert. With the default confidence of 0.95 about 5% do. The rate is
+    per observation: a record observed every day for a year gives the
+    alert about 250 chances, and half of unchanged records raise it at
+    least once in the year (51% of 400, with 12 alerts each on average;
+    under the old rule 99%, with 92 alerts each). At a confidence of
+    0.99 it is 15%. The price of the test is that half a year of daily
+    data can only show a fall of about 3.3 Sharpe points; a longer
+    ``trailing_window`` shows smaller ones (2.3 points for a year, 1.0
+    for five years).
+
+    Before 1.13 the default trailing window was half a year whatever the
+    cadence: 26 weeks or 6 months, too few for the engine to score, so a
+    weekly or monthly monitor never raised the divergence alert and gave
+    no trailing score. The default is now at least 30 periods, and a
+    ``trailing_window`` between 1 and 29 raises instead of silently
+    doing nothing. Also before 1.13 a monitor could be built on returns
+    submitted by the manager, whose snapshots then failed the firewall;
+    it now refuses at construction.
     """
 
     cadence: Cadence
@@ -437,19 +550,42 @@ class Monitor:
     score_drop_threshold: float = 5.0
     divergence_threshold: float = 0.75
     history: ScoreHistory = field(default_factory=ScoreHistory)
+    divergence_confidence: float = 0.95
+
+    def __post_init__(self) -> None:
+        if not is_independent(self.source):
+            raise FirewallError(
+                f"a monitor cannot be built on source {DataSource(self.source).value!r}: it "
+                "is controlled by the rated party, so no snapshot would pass the firewall. "
+                "Use returns from the exchange, the fund administrator, the prime broker or "
+                "the allocator."
+            )
+        if not 0.5 <= self.divergence_confidence < 1.0:
+            raise ValueError(
+                f"divergence_confidence must be at least 0.5 and below 1, got "
+                f"{self.divergence_confidence}."
+            )
+        window = self.trailing_window
+        if window is not None and (window < 0 or 0 < window < MIN_OBSERVATIONS):
+            raise ValueError(
+                f"trailing_window must be 0 (off) or at least {MIN_OBSERVATIONS} periods, "
+                f"the fewest the engine scores, got {window}."
+            )
 
     @property
     def _effective_trailing_window(self) -> int:
-        """Trailing window in periods, defaulting to half a year.
+        """Trailing window in periods.
 
         Returns
         -------
         int
-            Number of trailing periods (0 disables divergence).
+            Number of trailing periods (0 disables divergence). The
+            default is half a year at the cadence's frequency, and never
+            fewer than the 30 periods the engine needs to score a window.
         """
         if self.trailing_window is not None:
             return self.trailing_window
-        return self.cadence.freq // 2
+        return max(self.cadence.freq // 2, MIN_OBSERVATIONS)
 
     def observe(
         self,
@@ -475,8 +611,12 @@ class Monitor:
         Returns
         -------
         tuple of Alert
-            Alerts triggered by the transition from the prior snapshot;
-            empty for the first observation or a stable transition.
+            Alerts raised by this observation. NEW_CRITICAL_FLAG,
+            GRADE_DROP and SCORE_DROP compare with the prior snapshot, so
+            a first observation cannot carry them. TRAILING_DIVERGENCE
+            compares two windows inside the history just supplied, so a
+            first observation of a record that is already deteriorating
+            does carry it.
         """
         arr = np.asarray(returns, dtype=float)
         freq = self.cadence.freq
@@ -495,7 +635,9 @@ class Monitor:
         )
         attested = AttestedScore(expanding_result.artifact, attestation)
 
-        recent_score, recent_grade, recent_sharpe, prior_sharpe = self._windows(arr, freq)
+        recent_score, recent_grade, recent_sharpe, prior_sharpe, gap_se = self._windows(
+            arr, freq
+        )
 
         prev = self.history.latest
         snapshot = ScoreSnapshot(
@@ -507,13 +649,13 @@ class Monitor:
             critical_flags=_critical_flag_codes(attested),
             prev_hash=prev.snapshot_hash if prev else "",
         )
-        alerts = self._evaluate(prev, snapshot, recent_sharpe, prior_sharpe)
+        alerts = self._evaluate(prev, snapshot, recent_sharpe, prior_sharpe, gap_se)
         object.__setattr__(self, "history", self.history.append(snapshot))
         return alerts
 
     def _windows(
         self, arr: np.ndarray, freq: int
-    ) -> tuple[float | None, str | None, float | None, float | None]:
+    ) -> tuple[float | None, str | None, float | None, float | None, float | None]:
         """Score the recent window and the preceding equal-length window.
 
         Returns both the composite score of the recent window (for display in
@@ -534,19 +676,29 @@ class Monitor:
         Returns
         -------
         tuple
-            ``(recent_score, recent_grade, recent_sharpe, prior_sharpe)``.
-            The recent fields are None when the window is disabled or too
-            short; ``prior_sharpe`` is None until the history spans two
-            full windows.
+            ``(recent_score, recent_grade, recent_sharpe, prior_sharpe,
+            gap_se)``. The recent fields are None when the window is
+            disabled or too short; ``prior_sharpe`` is None until the
+            history spans two full windows. ``gap_se`` is the standard
+            error of ``prior_sharpe - recent_sharpe`` (the two windows do
+            not overlap, so their variances add), or None when either
+            window's standard error cannot be formed.
         """
         window = self._effective_trailing_window
         if window <= 0 or len(arr) < window:
-            return None, None, None, None
-        recent_score, recent_grade, recent_sharpe = self._score_window(arr[-window:], freq)
+            return None, None, None, None, None
+        recent = arr[-window:]
+        recent_score, recent_grade, recent_sharpe = self._score_window(recent, freq)
         prior_sharpe = None
+        gap_se = None
         if len(arr) >= 2 * window:
-            _, _, prior_sharpe = self._score_window(arr[-2 * window : -window], freq)
-        return recent_score, recent_grade, recent_sharpe, prior_sharpe
+            prior = arr[-2 * window : -window]
+            _, _, prior_sharpe = self._score_window(prior, freq)
+            se_recent = _sharpe_standard_error(recent, freq)
+            se_prior = _sharpe_standard_error(prior, freq)
+            if se_recent is not None and se_prior is not None:
+                gap_se = math.sqrt(se_recent**2 + se_prior**2)
+        return recent_score, recent_grade, recent_sharpe, prior_sharpe, gap_se
 
     def _score_window(
         self, window: np.ndarray, freq: int
@@ -578,6 +730,7 @@ class Monitor:
         current: ScoreSnapshot,
         recent_sharpe: float | None,
         prior_sharpe: float | None,
+        gap_se: float | None = None,
     ) -> tuple[Alert, ...]:
         """Compare windows and snapshots and emit deterioration alerts.
 
@@ -592,6 +745,10 @@ class Monitor:
         prior_sharpe : float or None
             Annualised Sharpe of the window immediately preceding the recent
             window, used for the length-fair divergence signal.
+        gap_se : float or None
+            Standard error of ``prior_sharpe - recent_sharpe``. None means
+            the sampling error is unknown, and no divergence alert is
+            raised unless ``divergence_confidence`` is 0.5.
 
         Returns
         -------
@@ -600,12 +757,26 @@ class Monitor:
         """
         alerts: list[Alert] = []
 
-        # Length-fair divergence: the recent window's Sharpe fell materially
-        # below the preceding equal-length window's. Evaluable as soon as the
-        # history spans two windows; it is an intra-snapshot momentum signal.
+        # Length-fair divergence: the recent window's Sharpe fell below the
+        # preceding equal-length window's by a material amount and by more
+        # than sampling error explains. Evaluable as soon as the history
+        # spans two windows; it is an intra-snapshot momentum signal.
         if recent_sharpe is not None and prior_sharpe is not None:
             gap = prior_sharpe - recent_sharpe
-            if gap >= self.divergence_threshold:
+            z = NormalDist().inv_cdf(self.divergence_confidence)
+            if z <= 0.0:
+                needed = self.divergence_threshold
+            elif gap_se is None:
+                needed = math.inf
+            else:
+                needed = max(self.divergence_threshold, z * gap_se)
+            if gap >= needed:
+                beyond = (
+                    "" if z <= 0.0 else
+                    f" A gap of {needed:.2f} or more is beyond sampling error at "
+                    f"{self.divergence_confidence:.0%} confidence (standard error "
+                    f"of the gap {gap_se:.2f})."
+                )
                 alerts.append(
                     Alert(
                         kind=AlertKind.TRAILING_DIVERGENCE.value,
@@ -615,7 +786,7 @@ class Monitor:
                             f"Recent-window Sharpe {recent_sharpe:.2f} is "
                             f"{gap:.2f} below the preceding comparable window "
                             f"at {prior_sharpe:.2f}; performance is "
-                            "deteriorating ahead of the headline grade."
+                            f"deteriorating ahead of the headline grade.{beyond}"
                         ),
                         snapshot_hash=current.snapshot_hash,
                     )

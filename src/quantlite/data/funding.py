@@ -123,7 +123,10 @@ def fetch_funding_history(
     df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms", utc=True).dt.round("s")
     df = df.drop_duplicates("timestamp").sort_values("timestamp").set_index("timestamp")
 
-    stamps = np.asarray(df.index.values, dtype="datetime64[ns]").astype(np.int64)
+    index = pd.DatetimeIndex(df.index)
+    if index.tz is not None:
+        index = index.tz_convert(None)  # UTC wall time; spacings are unchanged
+    stamps = index.to_numpy(dtype="datetime64[ns]").astype(np.int64)
     if len(stamps) > 1:
         minutes = np.rint(np.diff(stamps) / 6e10).astype(np.int64)
         values, counts = np.unique(minutes, return_counts=True)

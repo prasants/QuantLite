@@ -204,7 +204,7 @@ Estimate unwind time and risk given order book depth.
 | `periods_to_unwind` | Estimated periods at 100% participation |
 | `position_to_depth_ratio` | Position size relative to available depth |
 | `risk_rating` | Qualitative rating |
-| `daily_participation_rate` | Suggested conservative daily rate (10% of depth) |
+| `daily_participation_rate` | Suggested daily quantity to trade (10% of depth, a quantity not a rate) |
 | `recommended_unwind_periods` | Periods at conservative participation |
 
 **Interpretation:**
@@ -252,6 +252,7 @@ Walk through an order book to estimate volume-weighted average price and slippag
 | `best_price` | Best available price (first level) |
 | `worst_price` | Worst price touched |
 | `slippage_pct` | Percentage slippage from best price |
+| `warnings` | Notes, including the unfilled quantity (rating is "critical" if any is unfilled) |
 | `levels_consumed` | Number of order book levels consumed |
 | `unfilled` | Quantity that could not be filled |
 | `risk_rating` | Qualitative rating |

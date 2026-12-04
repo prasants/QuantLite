@@ -7,9 +7,10 @@ Deflated Sharpe Ratio, bootstrap robustness, tail risk penalties,
 consistency, and track record sufficiency, with integrity checks that
 flag smoothed returns, outlier dependence, and cherry-picked start dates.
 
-The methodology is open and versioned (``QLS-1.0``, see ``docs/score.md``).
-Every score ships as a portable artifact whose content hash anyone can
-reproduce from the original returns::
+The methodology is open and versioned (``QLS-1.1`` is current and
+``QLS-1.0`` stays computable; see ``docs/score.md``). Every score ships
+as a portable artifact that anyone can check against the original
+returns, with any library version that computes its methodology::
 
     from quantlite.score import compute_score, verify_artifact
 
@@ -24,6 +25,7 @@ from .engine import (
     COMPONENT_WEIGHTS,
     DEFAULT_SEED,
     METHODOLOGY_VERSION,
+    SUPPORTED_METHODOLOGIES,
     ScoreResult,
     compute_score,
     verify_artifact,
@@ -50,6 +52,7 @@ from .provenance import (
 
 __all__ = [
     "METHODOLOGY_VERSION",
+    "SUPPORTED_METHODOLOGIES",
     "DEFAULT_SEED",
     "COMPONENT_WEIGHTS",
     "compute_score",

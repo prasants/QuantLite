@@ -67,9 +67,11 @@ __all__ = [
 class DataSource(str, Enum):
     """Origin of a return series, ordered by independence from the rated party.
 
-    The first three sources are *independent*: the data is produced and
-    vouched for by a party other than the manager being scored. The last
-    two are not, and a score built on them can never be firewall-clean.
+    The first four sources are *independent*: the data is produced or
+    held, and vouched for, by a party other than the manager being
+    scored (the venue, the administrator, the prime broker, or an
+    allocator who holds the record). The last, ``MANAGER_SUBMITTED``, is
+    not, and a score built on it can never be firewall-clean.
     """
 
     EXCHANGE_CUSTODY = "exchange_custody"

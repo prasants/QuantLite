@@ -98,6 +98,8 @@ print(result.explain())
 | `fourth_quadrant` | bool | True if fat-tailed and the ratio exceeds its normal value |
 | `warning` | str | The explanation, also given by `result.explain()` |
 
+**Changed in 1.13.** `kurtosis` is the population excess kurtosis (`scipy.stats.kurtosis` with its defaults). It used to scale by the sample standard deviation and average with divisor n, which matched neither convention.
+
 **Changed in 1.12.** The flag used to require the ratio to exceed 2, which normal returns exceed threefold, so it tested kurtosis alone. It now compares the ratio with its value for normal returns.
 
 ![Taleb's Four Quadrants](images/fourth_quadrant_map.png)
@@ -189,7 +191,7 @@ fund = rng.normal(0.001, 0.02, 252)
 # Good manager: returns track the fund
 aligned_mgr = fund * 0.8 + rng.normal(0, 0.002, 252)
 
-result = skin_in_game_score(aligned_mgr, fund)
+result = skin_in_game_score(aligned_mgr, fund)  # the two series must be the same length
 print(f"Alignment: {result['alignment']:.3f}")
 print(f"Downside sharing: {result['downside_sharing']:.3f}")
 print(f"Composite score: {result['score']:.3f}")

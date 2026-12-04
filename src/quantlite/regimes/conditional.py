@@ -31,6 +31,11 @@ def conditional_metrics(
     For each unique regime label, calculates VaR, CVaR, mean,
     volatility, Sortino ratio, and observation count.
 
+    ``"volatility"`` is the standard deviation of the regime's returns per
+    period, not annualised. (``regime_integration.risk.regime_risk_summary``
+    reports ``"volatility"`` annualised; multiply by ``sqrt(freq)`` to
+    compare.)
+
     Args:
         returns: Simple periodic returns.
         regimes: Array of integer regime labels (same length as returns).
@@ -139,12 +144,16 @@ def conditional_correlation(
 ) -> dict[int, pd.DataFrame]:
     """Compute the correlation matrix separately for each regime.
 
+    A regime with fewer than 3 rows is left out of the result, because a
+    correlation from so few points is not defined usefully.
+
     Args:
         returns_df: DataFrame of asset returns.
         regimes: Array of regime labels.
 
     Returns:
-        Dict mapping regime label to correlation DataFrame.
+        Dict mapping regime label to correlation DataFrame. Regimes with
+        fewer than 3 rows do not appear.
     """
     reg = np.asarray(regimes, dtype=int)
     result: dict[int, pd.DataFrame] = {}
@@ -163,40 +172,90 @@ def regime_aware_var(
     regimes: np.ndarray,
     alpha: float = 0.05,
     current_probs: np.ndarray | None = None,
+    *,
+    method: str = "mixture",
 ) -> float:
-    """Compute VaR weighted by current regime probabilities.
+    """Compute VaR for a portfolio whose regime is described by probabilities.
 
-    If ``current_probs`` is not provided, uses the stationary
-    distribution (equal weight to each regime's VaR proportional
-    to its frequency in the sample).
+    The weights are ``current_probs``, one per regime in sorted label order.
+    If ``current_probs`` is not given, the weights are each regime's
+    frequency in the sample.
 
     Args:
         returns: Simple periodic returns.
         regimes: Array of regime labels.
         alpha: Significance level.
-        current_probs: Optional probability vector over regimes.
+        current_probs: Optional probability vector over regimes, in sorted
+            label order. For ``method="mixture"`` it must be non-negative
+            and sum to one.
+        method: ``"mixture"`` (the default) returns the ``alpha`` quantile
+            of the regime mixture: a weighted empirical quantile in which
+            each observation in regime ``k`` carries weight ``p_k / n_k``.
+            ``"average"`` returns the probability-weighted average of the
+            per-regime VaRs.
 
     Returns:
-        Regime-weighted VaR as a float.
+        VaR as a float (a negative number for a loss).
+
+    Raises:
+        ValueError: On an unknown ``method``, a ``current_probs`` of the
+            wrong length or that is not a probability vector, or returns
+            and regimes of different lengths.
+
+    Notes:
+        Before QuantLite 1.13 the function returned the probability-weighted
+        average of the per-regime VaRs, which is not the VaR of the mixture
+        and understates it. With two equally likely regimes, N(0, 1%) and
+        N(0, 5%), the mixture's 5% VaR is -6.41% and the average gave
+        -4.94%. Pass ``method="average"`` for the old number.
     """
+    if method not in ("mixture", "average"):
+        raise ValueError(f"Unknown method: {method!r}. Use 'mixture' or 'average'.")
+
     arr = np.asarray(returns, dtype=float)
     reg = np.asarray(regimes, dtype=int)
+    if len(arr) != len(reg):
+        raise ValueError(
+            f"returns ({len(arr)}) and regimes ({len(reg)}) must have the same length."
+        )
     labels = sorted(np.unique(reg))
 
     if current_probs is None:
-        # Use empirical frequencies
-        current_probs = np.array([
-            np.sum(reg == lbl) / len(reg) for lbl in labels
-        ])
+        probs = np.array([np.sum(reg == lbl) / len(reg) for lbl in labels])
+    else:
+        probs = np.asarray(current_probs, dtype=float)
+        if probs.shape != (len(labels),):
+            raise ValueError(
+                f"current_probs needs one entry per regime ({len(labels)}), "
+                f"got shape {probs.shape}."
+            )
+        if method == "mixture" and (np.any(probs < 0) or not np.isclose(probs.sum(), 1.0)):
+            raise ValueError(
+                "current_probs must be non-negative and sum to one for method='mixture'."
+            )
 
-    weighted_var = 0.0
+    if method == "average":
+        weighted_var = 0.0
+        for i, label in enumerate(labels):
+            r = arr[reg == label]
+            if len(r) >= 2:
+                var_i = value_at_risk(r, alpha=alpha)
+            else:
+                var_i = float(np.min(r)) if len(r) > 0 else 0.0
+            weighted_var += probs[i] * var_i
+        return float(weighted_var)
+
+    # Weighted empirical quantile of the mixture: the observation in regime k
+    # carries weight p_k / n_k, so each regime contributes its probability.
+    weights = np.zeros(len(arr))
     for i, label in enumerate(labels):
         mask = reg == label
-        r = arr[mask]
-        if len(r) >= 2:
-            var_i = value_at_risk(r, alpha=alpha)
-        else:
-            var_i = float(np.min(r)) if len(r) > 0 else 0.0
-        weighted_var += current_probs[i] * var_i
-
-    return float(weighted_var)
+        weights[mask] = probs[i] / mask.sum()
+    order = np.argsort(arr, kind="stable")
+    sorted_r = arr[order]
+    cum = np.cumsum(weights[order])
+    total = cum[-1]
+    # A relative tolerance, so rounding in the running sum cannot move the
+    # answer to the next observation when alpha lands exactly on a step.
+    idx = int(np.searchsorted(cum, alpha * total * (1.0 - 1e-12), side="left"))
+    return float(sorted_r[min(idx, len(sorted_r) - 1)])

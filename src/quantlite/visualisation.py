@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import matplotlib.pyplot as plt
-import mplfinance as mpf
 import numpy as np
 import pandas as pd
 
@@ -70,9 +69,21 @@ def plot_ohlc(
 
     Raises:
         ValueError: If required columns are missing.
+        ImportError: If mplfinance cannot be loaded; the message says what
+            to install.
     """
     if not {"Open", "High", "Low", "Close"}.issubset(df.columns):
         raise ValueError("DataFrame must have columns: Open, High, Low, Close")
+
+    # Imported here so that the other charts in this module do not depend on
+    # mplfinance loading: it imports ``six`` without declaring it.
+    try:
+        import mplfinance as mpf
+    except ImportError as exc:
+        raise ImportError(
+            f"plot_ohlc needs mplfinance, which did not load ({exc}). "
+            "Install it and its undeclared dependency with: pip install mplfinance six"
+        ) from exc
 
     mpf.plot(
         df,
@@ -150,8 +161,15 @@ def plot_multiple_equity_curves(
     rolling_sharpe: bool = False,
     window: int = 30,
     figsize: tuple[float, float] = (10, 5),
+    *,
+    freq: int = 252,
 ) -> None:
     """Plot multiple equity curves, optionally with rolling Sharpe subplots.
+
+    The rolling Sharpe ratio is the rolling mean of simple returns over
+    their rolling standard deviation (ddof=1), times the square root of
+    ``freq``. It is drawn as a gap where the window's standard deviation
+    is zero, because the ratio is undefined there.
 
     Args:
         curves_dict: Mapping of label to equity Series.
@@ -159,7 +177,17 @@ def plot_multiple_equity_curves(
         rolling_sharpe: Whether to add a rolling Sharpe subplot.
         window: Rolling window size for Sharpe calculation.
         figsize: Figure size.
+        freq: Periods per year, used to annualise the rolling Sharpe ratio
+            (252 for daily data, 12 for monthly).
+
+    Notes:
+        Before QuantLite 1.13 the rolling Sharpe ratio was per period, not
+        annualised, although the axis said "Sharpe", and a window of
+        constant returns was drawn near 1,000,000 because 1e-9 was added
+        to the standard deviation.
     """
+    if freq < 1:
+        raise ValueError(f"freq must be a positive number of periods per year, got {freq}")
     plt.figure(figsize=figsize)
 
     n_subplots = 2 if rolling_sharpe else 1
@@ -181,10 +209,10 @@ def plot_multiple_equity_curves(
         for label, eq in curves_dict.items():
             eq = eq.sort_index()
             daily_returns = eq.pct_change().dropna()
-            roll_sharpe = _rolling_sharpe(daily_returns, window=window)
+            roll_sharpe = _rolling_sharpe(daily_returns, window=window, freq=freq)
             ax2.plot(roll_sharpe.index, roll_sharpe.values, label=f"{label} RS")
         ax2.set_xlabel("Date / Index")
-        ax2.set_ylabel("Sharpe")
+        ax2.set_ylabel("rolling Sharpe (annualised)")
         ax2.grid(alpha=0.3)
         ax2.legend()
 
@@ -192,8 +220,18 @@ def plot_multiple_equity_curves(
     plt.show()
 
 
-def _rolling_sharpe(returns: pd.Series, window: int = 30) -> pd.Series:
-    """Compute rolling Sharpe ratio (assumes 0% risk-free rate)."""
+def _rolling_sharpe(returns: pd.Series, window: int = 30, freq: int = 252) -> pd.Series:
+    """Compute the annualised rolling Sharpe ratio (0% risk-free rate).
+
+    Windows whose returns are all equal have no standard deviation, so the
+    ratio is undefined there and the value is NaN.
+    """
     roll_mean = returns.rolling(window).mean()
     roll_std = returns.rolling(window).std()
-    return roll_mean / (roll_std + 1e-9)
+    # a window of equal returns can show a standard deviation of 1e-19 from
+    # rounding, so test the spread of the window, not the deviation
+    spread = returns.rolling(window).max() - returns.rolling(window).min()
+    flat = spread <= 1e-12 * (returns.abs().rolling(window).max() + 1e-300)
+    sharpe = roll_mean / roll_std * np.sqrt(freq)
+    masked: pd.Series = sharpe.mask(flat | (roll_std == 0))
+    return masked

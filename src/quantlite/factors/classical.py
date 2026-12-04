@@ -209,8 +209,8 @@ def carhart_four(returns, market_returns, smb, hml, mom):
 def factor_attribution(returns, factor_returns, factor_names):
     """Generic multi-factor attribution.
 
-    Decomposes total returns into factor contributions and unexplained
-    (alpha) component.
+    Decomposes the mean return into factor contributions and a part not
+    explained by the factors.
 
     Parameters
     ----------
@@ -225,8 +225,10 @@ def factor_attribution(returns, factor_returns, factor_names):
     -------
     dict
         Keys: alpha, factor_contributions (dict mapping factor name to
-        mean contribution), unexplained (mean residual return),
-        r_squared, total_return (annualised mean).
+        mean contribution per period, beta times the factor's mean),
+        unexplained (the mean return minus the factor contributions,
+        which equals the regression intercept), r_squared, total_return
+        (the mean return per period, not annualised).
     """
     result = _run_factor_model(returns, factor_returns, factor_names)
 

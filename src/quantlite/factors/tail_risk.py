@@ -32,7 +32,22 @@ def factor_cvar_decomposition(returns, factor_returns, factor_names, alpha=0.05)
     dict
         Keys: total_cvar, factor_contributions (dict mapping factor name
         to CVaR contribution), residual_contribution, pct_contributions
-        (dict mapping factor name to percentage of total CVaR).
+        (dict mapping factor name to its share of total CVaR, as a
+        fraction: positive for a factor that adds to the loss).
+
+    Notes
+    -----
+    The intercept is not reported separately, so ``residual_contribution``
+    is the regression intercept plus the mean residual in the tail. The
+    factor contributions plus the residual contribution add up to
+    ``total_cvar`` exactly.
+
+    Before QuantLite 1.13 the residual contribution was counted twice
+    (the mean tail residual was added to a value that already contained
+    it), so the parts did not add to the total: on a 3,000-period example
+    they summed to -0.0328 against a total CVaR of -0.0264.
+    ``pct_contributions`` was divided by the absolute total, so a factor
+    carrying two thirds of the loss read -0.67; it now reads 0.67.
     """
     y = np.asarray(returns, dtype=float)
     factors = [np.asarray(f, dtype=float) for f in factor_returns]
@@ -64,21 +79,17 @@ def factor_cvar_decomposition(returns, factor_returns, factor_names, alpha=0.05)
         factor_tail_mean = float(np.mean(factors[i][tail_mask]))
         contributions[name] = float(beta[i + 1]) * factor_tail_mean
 
-    # Alpha (intercept) contribution
-    alpha_contrib = float(beta[0])
-
-    # Residual contribution
+    # Residual contribution: the intercept plus the mean residual in the tail.
+    # mean(y | tail) = intercept + sum beta_i E[f_i | tail] + mean(resid | tail),
+    # so the parts add to the total exactly.
     residuals = y - X @ beta
-    residual_contrib = float(np.mean(residuals[tail_mask]))
-
-    explained = sum(contributions.values()) + alpha_contrib
-    residual_contribution = total_cvar - explained + residual_contrib
+    residual_contribution = float(beta[0]) + float(np.mean(residuals[tail_mask]))
 
     # Percentage contributions
     pct_contributions = {}
     if abs(total_cvar) > 1e-12:
         for name in factor_names:
-            pct_contributions[name] = contributions[name] / abs(total_cvar)
+            pct_contributions[name] = contributions[name] / total_cvar
     else:
         pct_contributions = {name: 0.0 for name in factor_names}
 
@@ -161,7 +172,10 @@ def factor_crowding_score(factor_returns, rolling_window=60):
     """Detect factor crowding via rolling pairwise correlations.
 
     Rising correlations among factor returns suggest that many investors
-    are piling into the same trades, creating crowding risk.
+    are piling into the same trades, creating crowding risk. The score is
+    the rolling mean of the absolute pairwise correlations, so two factors
+    that move in opposite directions score as high as two that move
+    together: both are signs of shared positioning.
 
     Parameters
     ----------
@@ -173,8 +187,8 @@ def factor_crowding_score(factor_returns, rolling_window=60):
     Returns
     -------
     dict
-        Keys: crowding_scores (np.ndarray of rolling mean pairwise
-        correlation), current_score (float, latest value),
+        Keys: crowding_scores (np.ndarray of rolling mean absolute
+        pairwise correlation), current_score (float, latest value),
         trend (float, slope of crowding score over time),
         is_crowded (bool, True if current score > 0.7).
     """
@@ -223,10 +237,13 @@ def factor_crowding_score(factor_returns, rolling_window=60):
 
 
 def tail_factor_beta(returns, factor_returns, factor_names, alpha=0.05):
-    """Estimate factor betas using only tail observations.
+    """Estimate each factor's beta in the periods when that factor is in its tail.
 
-    Restricts the regression to the worst alpha percentile of returns,
-    revealing how factor exposures behave during extreme drawdowns.
+    For each factor, the tail beta is that factor's coefficient in the
+    multiple regression (with intercept, on all factors) restricted to the
+    periods when the factor itself is in its worst ``alpha`` fraction.
+    Selecting on a regressor leaves least squares unbiased, so a constant
+    beta gives a tail beta equal to the full-sample beta.
 
     Parameters
     ----------
@@ -237,7 +254,7 @@ def tail_factor_beta(returns, factor_returns, factor_names, alpha=0.05):
     factor_names : list of str
         Names for each factor.
     alpha : float
-        Tail probability (default 0.05, i.e. worst 5%).
+        Tail probability (default 0.05, i.e. worst 5% of each factor).
 
     Returns
     -------
@@ -245,7 +262,18 @@ def tail_factor_beta(returns, factor_returns, factor_names, alpha=0.05):
         Keys: tail_betas (dict mapping factor name to tail beta),
         full_betas (dict mapping factor name to full-sample beta),
         beta_ratio (dict, tail/full ratio showing amplification),
-        n_tail_obs, var_threshold.
+        n_tail_obs (int, smallest number of tail periods used for any
+        factor), var_threshold (float, alpha-quantile of the returns),
+        n_tail_obs_by_factor (dict, periods used for each factor),
+        factor_thresholds (dict, the alpha-quantile of each factor that
+        defines its tail).
+
+    Notes
+    -----
+    Before QuantLite 1.13 the regression used the periods when the
+    portfolio's own return was in its tail. That selects on the dependent
+    variable and biases the slope towards zero: a series with a constant
+    beta of 1.0 reported a tail beta ratio of 0.42.
     """
     y = np.asarray(returns, dtype=float)
     factors = [np.asarray(f, dtype=float) for f in factor_returns]
@@ -258,39 +286,33 @@ def tail_factor_beta(returns, factor_returns, factor_names, alpha=0.05):
     for i, name in enumerate(factor_names):
         full_betas[name] = float(beta_full[i + 1])
 
-    # Tail observations
-    var_threshold = np.percentile(y, alpha * 100)
-    tail_mask = y <= var_threshold
-    n_tail = int(np.sum(tail_mask))
-
-    if n_tail < len(factor_names) + 2:
-        return {
-            "tail_betas": {name: None for name in factor_names},
-            "full_betas": full_betas,
-            "beta_ratio": {name: None for name in factor_names},
-            "n_tail_obs": n_tail,
-            "var_threshold": float(var_threshold),
-        }
-
-    y_tail = y[tail_mask]
-    X_tail = np.column_stack([np.ones(n_tail)] + [f[tail_mask] for f in factors])
-    beta_tail = np.linalg.lstsq(X_tail, y_tail, rcond=None)[0]
-
-    tail_betas = {}
-    beta_ratio = {}
+    tail_betas: dict = {}
+    beta_ratio: dict = {}
+    n_tail_obs: dict = {}
+    thresholds: dict = {}
     for i, name in enumerate(factor_names):
+        threshold = float(np.percentile(factors[i], alpha * 100))
+        mask = factors[i] <= threshold
+        n_tail = int(np.sum(mask))
+        n_tail_obs[name] = n_tail
+        thresholds[name] = threshold
+        if n_tail < len(factor_names) + 2 or np.ptp(factors[i][mask]) == 0:
+            tail_betas[name] = None
+            beta_ratio[name] = None
+            continue
+        X_tail = np.column_stack([np.ones(n_tail)] + [f[mask] for f in factors])
+        beta_tail = np.linalg.lstsq(X_tail, y[mask], rcond=None)[0]
         tb = float(beta_tail[i + 1])
         tail_betas[name] = tb
         fb = full_betas[name]
-        if abs(fb) > 1e-12:
-            beta_ratio[name] = tb / fb
-        else:
-            beta_ratio[name] = None
+        beta_ratio[name] = tb / fb if abs(fb) > 1e-12 else None
 
     return {
         "tail_betas": tail_betas,
         "full_betas": full_betas,
         "beta_ratio": beta_ratio,
-        "n_tail_obs": n_tail,
-        "var_threshold": float(var_threshold),
+        "n_tail_obs": min(n_tail_obs.values()) if n_tail_obs else 0,
+        "var_threshold": float(np.percentile(y, alpha * 100)),
+        "n_tail_obs_by_factor": n_tail_obs,
+        "factor_thresholds": thresholds,
     }

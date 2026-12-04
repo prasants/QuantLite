@@ -14,6 +14,8 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
+from .optimisation import _check_views
+
 __all__ = [
     "RegimeBLResult",
     "black_litterman_posterior",
@@ -66,9 +68,21 @@ def black_litterman_posterior(
 
     Returns:
         Tuple of (posterior_returns as Series, posterior_cov as DataFrame).
+
+    Raises:
+        KeyError: If a view or a confidence names an asset that is not a
+            column of ``returns_df``.
+        ValueError: If a view has no confidence, or a confidence has no view.
+
+    Notes:
+        Before QuantLite 1.13 a view on an asset that was not in the data was
+        dropped without a message, so a mistyped name returned the equilibrium
+        returns unchanged as if no view had been given; a view without a
+        confidence silently took 0.5. Both now raise.
     """
     names = list(returns_df.columns)
     n = len(names)
+    _check_views(names, views, view_confidences)
     cov = returns_df.cov().values * freq  # annualised
 
     # Market-implied equilibrium returns
@@ -90,7 +104,7 @@ def black_litterman_posterior(
         j = names.index(asset)
         P[i, j] = 1.0
         Q[i] = views[asset]
-        conf = max(min(view_confidences.get(asset, 0.5), 0.999), 0.001)
+        conf = max(min(view_confidences[asset], 0.999), 0.001)
         omega_diag[i] = (1.0 / conf - 1.0) * (P[i] @ (tau * cov) @ P[i])
 
     Omega = np.diag(omega_diag)

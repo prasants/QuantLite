@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Generate all benchmark charts and save to docs/images/.
 
+Runs the three suites with their defaults (200 trials per dataset and per
+crisis), writes ``docs/images/benchmark_results.json`` and the charts, and
+prints the coverage tables that ``docs/benchmarks.md`` and
+``docs/tail_event_analysis.md`` quote.
+
 Usage:
     python examples/run_benchmarks.py
 """
@@ -17,7 +22,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 
-from quantlite.benchmark.runner import run_benchmarks
+from quantlite.benchmark.runner import BenchmarkReport, run_benchmarks
 from quantlite.viz.benchmark import (
     plot_benchmark_summary,
     plot_crisis_timeline,
@@ -34,11 +39,33 @@ OUTPUT = Path(__file__).resolve().parent.parent / "docs" / "images"
 OUTPUT.mkdir(parents=True, exist_ok=True)
 
 
+def print_coverage_tables(report: BenchmarkReport) -> None:
+    """Print the coverage tables: breaches as a multiple of the stated rate."""
+    for cr in report.comparison_results:
+        if not cr.coverage:
+            continue
+        print(f"\n{cr.dataset} ({cr.n_trials} simulations, breaches / stated rate)")
+        levels = sorted({c["alpha"] for c in cr.coverage}, reverse=True)
+        print("  {:<34}".format("method") + "".join(f"{1 - a:>10.1%}" for a in levels))
+        for m in dict.fromkeys(c["method"] for c in cr.coverage):
+            ratios = [next(c["breach_ratio"] for c in cr.coverage
+                           if c["method"] == m and c["alpha"] == a) for a in levels]
+            print(f"  {m:<34}" + "".join(f"{x:>10.2f}" for x in ratios))
+    for r in report.crisis_results:
+        print(f"\n{r.crisis_name} ({r.n_trials} trials, breaches / stated rate; "
+              "worst day / VaR)")
+        for c in r.coverage:
+            print(f"  {c['method']:<11}{1 - c['alpha']:>7.1%}  VaR {c['var']:>8.4f}  "
+                  f"breaches {c['breaches']:>6}/{c['n_days']:<6}  "
+                  f"ratio {c['breach_ratio']:>8.2f}  worst/VaR {c['worst_over_var']:>5.2f}")
+
+
 def main() -> None:
     """Run all benchmarks and generate charts."""
     print("Running benchmarks...")
     report = run_benchmarks(output_path=str(OUTPUT / "benchmark_results.json"))
     print(f"Benchmarks complete in {report.elapsed_seconds:.1f}s")
+    print_coverage_tables(report)
 
     # Head-to-head charts
     print("Generating head-to-head charts...")

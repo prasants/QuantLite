@@ -14,14 +14,14 @@ ql.doctor()
 ```
 
 ```text
-QuantLite 1.12.0 on Python 3.12.12 (darwin)
+QuantLite 1.13.0 on Python 3.12.12 (darwin)
 
   yahoo   installed  Yahoo Finance connector: fetch(..., source='yahoo')
   crypto  installed  Exchange OHLCV, order books, funding history: ...
   fred    installed  FRED macro series by API key: fetch(..., source='fred')
   pdf     missing    PDF tearsheets (also needs the pango and cairo system libraries)
                      pip install quantlite[pdf]   (needs weasyprint)
-  all     installed  HMM regime detection: detect_regimes(method='hmm'); ...
+  all     installed  Every optional package above plus hmmlearn (HMM regimes: ...)
 
 Bundled datasets need no extra: quantlite.datasets.available()
 ```
@@ -78,6 +78,11 @@ weights = ql.construct_portfolio(data, regime_aware=False)
 result = ql.backtest(data, weights)
 ql.tearsheet(result)
 ```
+
+The `datasets` source loads on first use, so `import quantlite as ql` is all
+the setup it needs. It accepts `period` (such as `"5y"`), `start` and `end`
+(inclusive dates) and `interval` (only `"1d"`, which is what the data is).
+Any other option raises `TypeError`.
 
 The tearsheet now carries a "versus Gaussian" line and the honesty
 verdict by default.

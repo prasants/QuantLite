@@ -21,13 +21,20 @@ import sys
 
 __all__ = ["doctor"]
 
+# The packages of the [all] extra, as listed under ``all`` in pyproject.toml
+# ([project.optional-dependencies]). Keep the two in step.
+_ALL_EXTRA: tuple[str, ...] = ("yfinance", "ccxt", "fredapi", "weasyprint", "hmmlearn")
+
 # extra name -> (packages that must be importable, what it unlocks)
 _EXTRAS: dict[str, tuple[tuple[str, ...], str]] = {
     "yahoo": (("yfinance",), "Yahoo Finance connector: fetch(..., source='yahoo')"),
     "crypto": (("ccxt",), "Exchange OHLCV, order books, funding history: fetch(..., source='ccxt'), data.funding"),
     "fred": (("fredapi",), "FRED macro series by API key: fetch(..., source='fred')"),
     "pdf": (("weasyprint",), "PDF tearsheets (also needs the pango and cairo system libraries)"),
-    "all": (("hmmlearn",), "HMM regime detection: detect_regimes(method='hmm'); part of the [all] extra"),
+    "all": (
+        _ALL_EXTRA,
+        "Every optional package above plus hmmlearn (HMM regimes: detect_regimes(method='hmm'))",
+    ),
 }
 
 _CORE = ("numpy", "scipy", "pandas", "matplotlib")
@@ -52,7 +59,14 @@ def doctor(*, echo: bool = True) -> dict[str, bool]:
     -------
     dict
         Extra name to installed flag. Bundled datasets and everything in
-        the core need no extra and are not listed.
+        the core need no extra and are not listed. ``"all"`` is true only
+        when every package of the ``[all]`` extra is findable.
+
+    Notes
+    -----
+    Before QuantLite 1.13 ``"all"`` tested hmmlearn alone, so a machine
+    with hmmlearn and none of yfinance, ccxt, fredapi or weasyprint was
+    reported as ``all: installed``.
     """
     from . import __version__
 
@@ -73,7 +87,11 @@ def doctor(*, echo: bool = True) -> dict[str, bool]:
         mark = "installed" if status[name] else "missing  "
         lines.append(f"  {name:<{width}}  {mark}  {unlocks}")
         if not status[name]:
-            lines.append(f"  {'':<{width}}             pip install quantlite[{name}]   (needs {', '.join(packages)})")
+            absent = [p for p in packages if not _present(p)]
+            lines.append(
+                f"  {'':<{width}}             pip install quantlite[{name}]"
+                f"   (needs {', '.join(absent)})"
+            )
     lines.append("")
     lines.append("Bundled datasets need no extra: quantlite.datasets.available()")
     print("\n".join(lines))

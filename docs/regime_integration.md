@@ -37,15 +37,15 @@ var_by_regime = regime_conditional_var(returns, regimes, alpha=0.05)
 
 Same interface as `regime_conditional_var`, but returns Expected Shortfall (mean of losses beyond VaR).
 
-### `regime_risk_summary(returns, regimes, alpha=0.05)`
+### `regime_risk_summary(returns, regimes, alpha=0.05, *, freq=252)`
 
-One-call summary returning VaR, CVaR, annualised volatility, skewness, and kurtosis per regime plus overall.
+One-call summary returning VaR, CVaR, annualised volatility, skewness, and kurtosis per regime plus overall. `freq` is the number of periods per year used to annualise the volatility (12 for monthly data). A NaN return is dropped together with its regime label, in this function and in `regime_conditional_var` and `regime_conditional_cvar`.
 
 | Return key | Description |
 |------------|-------------|
 | `var` | Historical VaR at the given alpha |
 | `cvar` | Conditional VaR (Expected Shortfall) |
-| `volatility` | Annualised volatility |
+| `volatility` | Annualised volatility (per-period standard deviation times `sqrt(freq)`; `conditional_metrics` reports it per period) |
 | `skewness` | Return distribution skewness |
 | `kurtosis` | Excess kurtosis |
 | `count` | Number of observations in this regime |
@@ -85,9 +85,11 @@ Computes portfolio weights that automatically tilt towards defensive assets when
 |-----------|------|---------|-------------|
 | `returns_df` | DataFrame | required | Asset returns (columns = assets) |
 | `regimes` | array-like | required | Regime labels |
-| `method` | str | "hrp" | "hrp", "min_variance", or "equal_weight" |
+| `method` | str | "hrp" | "hrp" (Hierarchical Risk Parity), "min_variance" (long-only), or "equal_weight" |
 | `defensive_tilt` | float | 0.3 | How aggressively to tilt during crisis (0 to 1) |
 | `defensive_assets` | list[str] or None | None | Assets to treat as defensive |
+
+**Tilt:** the tilt is capped so that no weight goes below zero; a large tilt empties the offensive assets but never shorts them, and the weights always sum to one. Before 1.13 `"hrp"` was inverse volatility and `"min_variance"` clipped negative weights, neither of which matched its name.
 
 **Defensive asset detection:** If `defensive_assets` is None, assets with names containing "GLD", "TLT", "bond", "gold", "treasury", "IEF", or "SHY" are automatically identified.
 
@@ -109,7 +111,7 @@ Backtest with different weight sets applied per regime.
 | `returns_df` | DataFrame | required | Asset returns |
 | `weights_by_regime` | dict | required | `{regime_label: {asset: weight}}` |
 | `regimes` | array-like | required | Regime labels |
-| `rebalance` | str | "monthly" | "daily", "weekly", or "monthly" |
+| `rebalance` | str | "monthly" | "daily", "weekly", or "monthly"; any other value raises `ValueError` |
 | `initial_capital` | float | 10000.0 | Starting value |
 | `lag` | int | 1 | Periods between a regime label and the returns its weights earn |
 
@@ -124,13 +126,13 @@ calendar effects.
 
 ## Reporting
 
-### `regime_tearsheet(returns, regimes, benchmark=None)`
+### `regime_tearsheet(returns, regimes, benchmark=None, initial_capital=10000.0, *, freq=252)`
 
-Full tearsheet with equity curves, drawdowns, risk metrics, and time spent in each regime.
+Full tearsheet with equity curves, drawdowns, risk metrics, and time spent in each regime. `freq` is the number of periods per year used for every annualised figure.
 
 ### `regime_performance_attribution(returns, regimes)`
 
-Attributes total return to each regime period, showing cumulative return, percentage contribution, and mean per-period return.
+Attributes return to each regime period, showing cumulative return, percentage contribution, and mean per-period return. The cumulative return of a regime is the sum of its period returns, so the regimes add up to the sum of all period returns, not to the compounded total return.
 
 ### `regime_comparison_table(returns, regimes)`
 

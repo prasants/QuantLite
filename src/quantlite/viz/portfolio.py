@@ -62,18 +62,37 @@ def plot_efficient_frontier(
     primary blue, minimum variance point in green, maximum Sharpe
     point in orange. Direct labels instead of a legend.
 
+    The frontier line is the long-only efficient frontier: the minimum
+    variance portfolio for each annualised target return from that of the
+    minimum-variance portfolio up to the highest single-asset mean return,
+    found with :func:`quantlite.portfolio.optimisation.mean_variance_weights`.
+    Targets the optimiser refuses are skipped.
+
     Args:
         returns_df: Asset returns DataFrame.
         n_portfolios: Number of random portfolios to simulate.
         risk_free_rate: Annualised risk-free rate.
         freq: Periods per year.
+        backend: Must be ``"matplotlib"``.
 
     Returns:
         Tuple of (Figure, Axes).
+
+    Notes:
+        Before QuantLite 1.13 no frontier line was drawn although this
+        docstring promised one, and the "Max Sharpe" label printed the
+        compounded annual return less the risk-free rate over the annual
+        volatility (0.74 on the test data) instead of the Sharpe ratio of
+        the marked weights, the mean excess return per period over its
+        standard deviation times the square root of ``freq`` (0.685).
     """
     require_matplotlib(backend)
 
-    from ..portfolio.optimisation import max_sharpe_weights, min_variance_weights
+    from ..portfolio.optimisation import (
+        max_sharpe_weights,
+        mean_variance_weights,
+        min_variance_weights,
+    )
 
     apply_few_theme()
     n_assets = returns_df.shape[1]
@@ -101,6 +120,23 @@ def plot_efficient_frontier(
     mv = min_variance_weights(returns_df, freq=freq)
     if mv.expected_risk is None or mv.expected_return is None:
         raise RuntimeError("min_variance_weights did not report expected risk and return.")
+
+    # Long-only efficient frontier: minimum variance for each target return
+    top_return = float((1 + mu.max()) ** freq - 1)
+    front_vols: list[float] = []
+    front_rets: list[float] = []
+    if top_return > mv.expected_return:
+        for target in np.linspace(mv.expected_return, top_return, 40):
+            try:
+                fw = mean_variance_weights(returns_df, target_return=float(target), freq=freq)
+            except ValueError:
+                continue  # a target the optimiser refuses is skipped, as documented
+            if fw.expected_risk is None or fw.expected_return is None:
+                continue
+            front_vols.append(fw.expected_risk)
+            front_rets.append(fw.expected_return)
+    if front_vols:
+        ax.plot(front_vols, front_rets, color=FEW_PALETTE["primary"], linewidth=2, zorder=2)
     ax.scatter(mv.expected_risk, mv.expected_return,
                c=FEW_PALETTE["positive"], s=80, zorder=3, marker="o")
     direct_label(ax, mv.expected_risk + 0.005, mv.expected_return,
@@ -112,8 +148,12 @@ def plot_efficient_frontier(
         raise RuntimeError("max_sharpe_weights did not report expected risk and return.")
     ax.scatter(ms.expected_risk, ms.expected_return,
                c=FEW_PALETTE["secondary"], s=80, zorder=3, marker="D")
+    w_ms = np.array([ms.weights[c] for c in returns_df.columns], dtype=float)
+    sharpe_point = float(
+        (w_ms @ mu - risk_free_rate / freq) / np.sqrt(w_ms @ cov @ w_ms) * np.sqrt(freq)
+    )
     direct_label(ax, ms.expected_risk + 0.005, ms.expected_return,
-                 f"Max Sharpe ({ms.sharpe:.2f})", colour=FEW_PALETTE["secondary"])
+                 f"Max Sharpe ({sharpe_point:.2f})", colour=FEW_PALETTE["secondary"])
 
     ax.set_xlabel("Annualised Volatility")
     ax.set_ylabel("Annualised Return")
@@ -324,7 +364,11 @@ def plot_risk_contribution(
     weights: dict[str, float],
     returns_df: pd.DataFrame,
 ) -> tuple[Figure, Axes]:
-    """Horizontal bar chart of marginal risk contributions.
+    """Horizontal bar chart of component risk contributions.
+
+    The bar for asset i is ``w_i (Sigma w)_i / sigma_p``, in the units of
+    the returns' standard deviation per period. The bars sum to the
+    portfolio's volatility per period.
 
     Args:
         weights: Asset weights dict.
@@ -332,6 +376,16 @@ def plot_risk_contribution(
 
     Returns:
         Tuple of (Figure, Axes).
+
+    Raises:
+        ValueError: If the portfolio's volatility is zero or negligible, so
+            contributions are undefined. Check the weights and the returns.
+
+    Notes:
+        Before QuantLite 1.13 the chart was titled "Marginal Risk
+        Contributions" although it drew component contributions, and it
+        divided by a volatility of 1.0 when the portfolio volatility was
+        below 1e-12, drawing bars that summed to nothing meaningful.
     """
     apply_few_theme()
     names = list(weights.keys())
@@ -340,7 +394,10 @@ def plot_risk_contribution(
 
     port_vol = np.sqrt(w @ cov @ w)
     if port_vol < 1e-12:
-        port_vol = 1.0
+        raise ValueError(
+            "The portfolio's volatility is zero, so risk contributions are undefined. "
+            "Check that the weights are not all zero and the returns are not constant."
+        )
     mrc = (cov @ w) / port_vol
     rc = w * mrc
 
@@ -355,8 +412,8 @@ def plot_risk_contribution(
     ax.barh(range(len(sorted_names)), sorted_rc, color=colours, height=0.6)
     ax.set_yticks(range(len(sorted_names)))
     ax.set_yticklabels(sorted_names)
-    ax.set_xlabel("Risk Contribution")
-    ax.set_title("Marginal Risk Contributions")
+    ax.set_xlabel("Contribution to portfolio volatility (per period)")
+    ax.set_title("Component Risk Contributions")
     fig.tight_layout()
     return fig, ax
 
@@ -368,8 +425,8 @@ def plot_correlation_network(
 ) -> tuple[Figure, Axes]:
     """Network graph of asset correlations.
 
-    Edges represent correlations above the threshold. Node size is
-    proportional to portfolio weight (if provided).
+    Edges join pairs whose absolute correlation is at or above the
+    threshold. Node area is proportional to portfolio weight (if provided).
 
     Args:
         corr_matrix: Correlation matrix as DataFrame.
@@ -378,6 +435,11 @@ def plot_correlation_network(
 
     Returns:
         Tuple of (Figure, Axes).
+
+    Notes:
+        Before QuantLite 1.13 node area was 100 + 800 w / max(w), so a
+        weight of 0.1 beside 0.5 was drawn at 260 against 900 (a ratio of
+        3.5 where the weights are 5 times apart). It is now 900 w / max(w).
     """
     apply_few_theme()
     names = list(corr_matrix.columns)
@@ -404,7 +466,7 @@ def plot_correlation_network(
     # Nodes
     if weights is not None:
         sizes = np.array([weights.get(name, 0.1) for name in names])
-        sizes = 100 + 800 * sizes / max(sizes.max(), 1e-6)
+        sizes = 900 * sizes / max(sizes.max(), 1e-6)
     else:
         sizes = np.full(n, 200.0)
 

@@ -204,7 +204,9 @@ eq_returns = returns_df.mean(axis=1)
 # Create monthly aggregation
 dates = pd.date_range("2020-01-02", periods=len(eq_returns), freq="B")
 eq_series = pd.Series(eq_returns.values, index=dates)
-monthly = eq_series.resample("M").apply(lambda x: (1 + x).prod() - 1)
+# Grouping by calendar month works on every supported pandas; the "M" resample
+# alias was removed in pandas 3.
+monthly = (1 + eq_series).groupby(eq_series.index.to_period("M")).prod() - 1
 
 # Pivot to year x month
 monthly_df = pd.DataFrame({"year": monthly.index.year, "month": monthly.index.month, "ret": monthly.values})

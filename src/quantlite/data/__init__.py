@@ -15,6 +15,7 @@ Example::
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -38,12 +39,15 @@ def _infer_source(symbol: str) -> str:
         symbol: A ticker, pair, series id, or file path.
 
     Returns:
-        A source name string.
+        A source name string. A name ending in ``.csv``, ``.parquet`` or
+        ``.pq`` (any case), or a path to an existing file, goes to
+        ``"local"`` before the ``"/"`` test, so ``"data/prices.csv"`` is a
+        file and ``"BTC/USDT"`` is a trading pair.
     """
+    if symbol.lower().endswith((".csv", ".parquet", ".pq")) or Path(symbol).is_file():
+        return "local"
     if "/" in symbol and not symbol.startswith((".", "/")):
         return "ccxt"
-    if symbol.endswith((".csv", ".parquet", ".pq")):
-        return "local"
     return "yahoo"
 
 
@@ -67,7 +71,9 @@ def _fetch_single(
     """
     resolved_source = source or _infer_source(symbol)
 
-    if cache:
+    # A local file is already local: caching it would serve the old contents after
+    # the file is rewritten, until the TTL ran out.
+    if cache and resolved_source != "local":
         cached = cache_get(resolved_source, symbol, kwargs)
         if cached is not None:
             return cached
@@ -75,7 +81,7 @@ def _fetch_single(
     src = get_source(resolved_source)
     df = src.fetch(symbol, **kwargs)
 
-    if cache:
+    if cache and resolved_source != "local":
         cache_put(df, resolved_source, symbol, kwargs)
 
     return df
@@ -101,7 +107,8 @@ def fetch(
         source: Default data source name. Auto-detected per symbol if
             ``None``.
         cache: Whether to use local disk caching. Pass ``False`` to
-            bypass.
+            bypass. Local files are never cached: they are read from
+            disk every time.
         **kwargs: Extra parameters forwarded to each source's
             ``fetch`` method.
 
@@ -113,6 +120,16 @@ def fetch(
         KeyError: If a requested source is not registered.
         ValueError: If a symbol returns no data.
         ImportError: If a required optional dependency is missing.
+
+    Notes:
+        Before QuantLite 1.13 a relative path with a directory part
+        (``"data/prices.csv"``) was sent to ccxt as a trading pair; a
+        ``datetime.date`` passed as ``start=`` raised ``TypeError: Object of
+        type date is not JSON serializable``; a local file rewritten from
+        ``[1.0, 2.0]`` to ``[5.0, 6.0]`` still returned ``[1.0, 2.0]`` for
+        24 hours; ``source="datasets"`` raised ``KeyError`` until
+        ``quantlite.datasets`` had been imported; and a cached frame came
+        back without its metadata.
     """
     # Single symbol
     if isinstance(symbols, str):
